@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Fichiers personnels / non publiés
+*.docx
+image.png
+
+# Sauvegardes de jeu
+*.sav
+*.srm
+*.sa1
+
+# Divers
+node_modules/
+*.log
