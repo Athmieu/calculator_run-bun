@@ -73,7 +73,10 @@
     const [g, a, e, m] = sub; // Croissance, Attaques, EV, Divers
     const species = g[0] & 0xFFFF;
     if (!species || species > T.mons.length) return null;
-    const flagsEgg = (m[1] >>> 30) & 1;
+    // Run & Bun réutilise le bit 30 du mot des IV (l'« œuf » du jeu de base) : on se fie à l'en-tête,
+    // octet 19 : bit 0 = mauvais œuf, bit 2 = œuf.
+    if (b[o + 19] & 1) return null;
+    const flagsEgg = (b[o + 19] >>> 2) & 1;
     const mon = {
       pid, otid, speciesId: species,
       heldItem: g[0] >>> 16,
