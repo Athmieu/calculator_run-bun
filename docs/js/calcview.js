@@ -171,7 +171,6 @@
     const ivev = `<div class="ivev"><span></span>${R.STATS.map(s => `<span class="h">${s[1]}</span>`).join('')}
       <span class="muted">IV</span>${R.STATS.map(([k]) => `<input type="number" min="0" max="31" data-k="${p}.ivs.${k}" value="${st.ivs?.[k] ?? 31}">`).join('')}
       <span class="muted">EV</span>${R.STATS.map(([k]) => `<input type="number" min="0" max="252" data-k="${p}.evs.${k}" value="${st.evs?.[k] ?? 0}">`).join('')}</div>`;
-    const boosts = `<div class="boosts">${BOOSTS.map(([k, l]) => `<label>${l}<select data-k="${p}.boosts.${k}">${[6,5,4,3,2,1,0,-1,-2,-3,-4,-5,-6].map(v => `<option value="${v}" ${((st.boosts || {})[k] || 0) === v ? 'selected' : ''}>${v > 0 ? '+' + v : v}</option>`).join('')}</select></label>`).join('')}</div>`;
     const editable = side === 'player';
     return `
       ${editable ? `<div class="f"><label>Pokémon</label><input list="dl-species" data-k="player.species" value="${R.esc(N(st.species))}" placeholder="Nom français ou anglais"></div>${N(st.species) !== st.species ? `<div class="f"><span></span><span class="small muted">EN : ${R.esc(st.species)}</span></div>` : ''}` : ''}
@@ -184,7 +183,53 @@
       <div class="f"><label>PV actuels %</label><input type="number" min="1" max="100" data-k="${p}.hp" value="${st.hp ?? 100}"></div>
       <div class="f"><label>Statut</label>${sel(p + '.status', STATUS, st.status || '')}</div>
       ${editable ? `<div class="moves-in">${[0, 1, 2, 3].map(i => `<input list="dl-moves" placeholder="Attaque ${i + 1}" data-k="player.moves.${i}" value="${R.esc(st.moves[i] || '')}">`).join('')}</div>` : `<div class="small muted">${st.moves.map(R.esc).join(' / ')}</div>`}
-      <details ${editable ? '' : ''}><summary>IV / EV et modificateurs de stats</summary>${editable ? ivev : `<div class="small muted">IV : ${R.STATS.map(([k, l]) => `${l} ${st.ivs[k]}`).join(', ')} · EV : 0</div>`}<div style="margin-top:6px">${boosts}</div></details>`;
+      <details ${editable ? '' : ''}><summary>IV / EV</summary>${editable ? ivev : `<div class="small muted">IV : ${R.STATS.map(([k, l]) => `${l} ${st.ivs[k]}`).join(', ')} · EV : 0</div>`}</details>
+      ${boostPanel(p, st)}`;
+  }
+
+  /* ---------- modificateurs de stats (−6 … +6) ---------- */
+  const stageMult = n => n >= 0 ? (2 + n) / 2 : 2 / (2 - n);
+  const multTxt = n => { const m = stageMult(n); return '×' + (Math.round(m * 100) / 100).toString().replace('.', ','); };
+  // Raccourcis : [libellé, modifs appliquées à ce côté, info-bulle]
+  const PRESETS = [
+    ['Danse Lames', { atk: 2 }, 'Atq +2'], ['Machination', { spa: 2 }, 'AtqS +2'], ['Danse Draco', { atk: 1, spe: 1 }, 'Atq +1, Vit +1'],
+    ['Gonflette', { atk: 1, def: 1 }, 'Atq +1, Déf +1'], ['Plénitude', { spa: 1, spd: 1 }, 'AtqS +1, DéfS +1'], ['Hâte', { spe: 2 }, 'Vit +2'],
+    ['Exuviation', { atk: 2, spa: 2, spe: 2, def: -1, spd: -1 }, 'Atq/AtqS/Vit +2, Déf/DéfS −1'],
+    ['Intimidation', { atk: -1 }, 'Atq −1 (subi)'], ['Toile Gluante', { spe: -1 }, 'Vit −1 (subi)'],
+  ];
+  function boostState(p) {
+    if (p === 'player') return S.player;
+    S.ai[S.active] = S.ai[S.active] || {}; return S.ai[S.active];
+  }
+  function boostPanel(p, st) {
+    const b = st.boosts || {};
+    let stats = null; try { stats = mkPokemon(Object.assign({}, st, { boosts: {} })).rawStats; } catch (e) { }
+    const any = BOOSTS.some(([k]) => b[k]);
+    return `<div class="boostpanel" data-bp="${p}"><div class="bp-h"><b>Modificateurs de stats</b>${any ? `<button type="button" class="fxb" data-bstreset="${p}">Réinitialiser</button>` : ''}</div>
+      <div class="bp-grid">${BOOSTS.map(([k, l]) => { const v = b[k] || 0; const eff = stats ? Math.floor(stats[k] * stageMult(v)) : null;
+        return `<div class="bp-stat ${v > 0 ? 'up' : v < 0 ? 'down' : ''}"><span class="bp-l">${l}</span>
+          <button type="button" data-bst="${p}.${k}" data-d="-1" ${v <= -6 ? 'disabled' : ''}>−</button><span class="bp-v">${v > 0 ? '+' + v : v}</span><button type="button" data-bst="${p}.${k}" data-d="1" ${v >= 6 ? 'disabled' : ''}>+</button>
+          <span class="bp-e small">${stats ? (v ? `${stats[k]} → <b>${eff}</b>` : stats[k]) : ''} <span class="muted">${v ? multTxt(v) : ''}</span></span></div>`; }).join('')}</div>
+      <div class="bp-pre">${PRESETS.map(([l, m, tip], i) => `<button type="button" class="fxb" data-bpre="${p}.${i}" title="${tip}">${l}</button>`).join('')}</div></div>`;
+  }
+  function refreshBoosts() {
+    for (const p of ['player', 'ai']) {
+      const el = document.querySelector(`.boostpanel[data-bp="${p}"]`); if (!el) continue;
+      const st = p === 'player' ? S.player : aiState(S.active); if (!st) continue;
+      el.outerHTML = boostPanel(p, st);
+    }
+  }
+  function onBoostClick(e) {
+    const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset]'); if (!b) return;
+    if (b.dataset.bstreset) { boostState(b.dataset.bstreset).boosts = {}; }
+    else if (b.dataset.bst) {
+      const [p, k] = b.dataset.bst.split('.'); const o = boostState(p); o.boosts = Object.assign({}, o.boosts);
+      o.boosts[k] = Math.max(-6, Math.min(6, (o.boosts[k] || 0) + +b.dataset.d));
+    } else {
+      const [p, i] = b.dataset.bpre.split('.'); const o = boostState(p); o.boosts = Object.assign({}, o.boosts);
+      for (const [k, d] of Object.entries(PRESETS[+i][1])) o.boosts[k] = Math.max(-6, Math.min(6, (o.boosts[k] || 0) + d));
+    }
+    save(); compute();
   }
 
   function render(q) {
@@ -296,6 +341,7 @@
       root._calcBound = true;
       root.addEventListener('change', e => { if (location.hash.startsWith('#/calc')) onInput(e); });
       root.addEventListener('input', e => { if (location.hash.startsWith('#/calc') && e.target.matches('input[type=number]')) onInput(e); });
+      root.addEventListener('click', e => { if (location.hash.startsWith('#/calc')) onBoostClick(e); });
     }
     const tr = document.getElementById('trainer');
     tr.addEventListener('change', () => {
@@ -363,7 +409,7 @@
 
   function compute() {
     const out = document.getElementById('results'); if (!out) return;
-    renderFx();
+    renderFx(); refreshBoosts();
     const t = R.TR[S.trainer];
     if (!t) { out.innerHTML = '<p class="muted">Choisis un dresseur.</p>'; return; }
     let player, ai;

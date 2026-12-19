@@ -233,3 +233,13 @@ select.nz-st-alive{color:var(--good)}select.nz-st-dead{color:var(--bad)}select.n
 .nz-table .nz-note{width:100%;min-width:140px}
 .nz-del{padding:2px 8px}
 .nz-del:hover{border-color:var(--bad);color:var(--bad)}
+.boostpanel{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:8px}
+.bp-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.bp-grid{display:grid;gap:3px}
+.bp-stat{display:grid;grid-template-columns:42px 24px 30px 24px 1fr;align-items:center;gap:4px}
+.bp-stat button{padding:0;height:22px;cursor:pointer}
+.bp-v{text-align:center;font-weight:bold}
+.bp-stat.up .bp-v,.bp-stat.up .bp-e b{color:var(--good)}
+.bp-stat.down .bp-v,.bp-stat.down .bp-e b{color:var(--bad)}
+.bp-pre{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.bp-pre .fxb{font-size:11px}
