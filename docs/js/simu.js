@@ -44,6 +44,84 @@
   const STAT_FR = { atk: 'Atq', def: 'Déf', spa: 'Atq Spé', spd: 'Déf Spé', spe: 'Vit' };
   const STATUS_FR = { par: 'paralysé', brn: 'brûlé', psn: 'empoisonné', tox: 'gravement empoisonné', slp: 'endormi', frz: 'gelé' };
 
+
+  /* ---------- objets tenus : baies et objets consommables ---------- */
+  const RESIST_BERRY = { 'Occa Berry': 'Fire', 'Passho Berry': 'Water', 'Wacan Berry': 'Electric', 'Rindo Berry': 'Grass', 'Yache Berry': 'Ice', 'Chople Berry': 'Fighting',
+    'Kebia Berry': 'Poison', 'Shuca Berry': 'Ground', 'Coba Berry': 'Flying', 'Payapa Berry': 'Psychic', 'Tanga Berry': 'Bug', 'Charti Berry': 'Rock', 'Kasib Berry': 'Ghost',
+    'Haban Berry': 'Dragon', 'Colbur Berry': 'Dark', 'Babiri Berry': 'Steel', 'Chilan Berry': 'Normal', 'Roseli Berry': 'Fairy' };
+  const CURE_BERRY = { 'Lum Berry': ['par', 'brn', 'psn', 'tox', 'slp', 'frz'], 'Cheri Berry': ['par'], 'Chesto Berry': ['slp'], 'Pecha Berry': ['psn', 'tox'], 'Rawst Berry': ['brn'], 'Aspear Berry': ['frz'] };
+  const PINCH_STAT = { 'Liechi Berry': 'atk', 'Ganlon Berry': 'def', 'Petaya Berry': 'spa', 'Apicot Berry': 'spd', 'Salac Berry': 'spe' };
+  const CONFUSE_BERRY = ['Figy Berry', 'Wiki Berry', 'Mago Berry', 'Aguav Berry', 'Iapapa Berry'];
+  const HIT_BOOST_ITEM = { 'Absorb Bulb': ['Water', 'spa'], 'Cell Battery': ['Electric', 'atk'], 'Snowball': ['Ice', 'atk'], 'Luminous Moss': ['Water', 'spd'] };
+  const nm = o => esc(N(o.st.species));
+  const sub = t => SIM.log.push('&nbsp;&nbsp;↳ ' + t);
+  const ab = o => o.st.ability || '';
+  const itemsOff = o => ab(o) === 'Klutz' || SIM.field.magicRoom;
+  function consume(o) { o.item = ''; o.lostItem = true; }
+  function canEat(o, foe) {
+    if (!o.item || !/Berry$/.test(o.item) || o.fainted || itemsOff(o)) return false;
+    return !(foe && !foe.fainted && /^(Unnerve|As One)/.test(ab(foe)));
+  }
+  function heal(o, g) { g = Math.min(o.max - o.hp, g); o.hp += g; return g; }
+  function effMult(type, defTypes) { let e = 1; for (const t of defTypes) { try { e *= R.gen.types.get(C.toID(type)).effectiveness[t] ?? 1; } catch (x) {} } return e; }
+  // Effet d'une baie mangée (force : mangée via Picore/Piqûre, sans condition de PV)
+  function eatBerry(o, berry, force) {
+    const k = ab(o) === 'Ripen' ? 2 : 1, pinch = ab(o) === 'Gluttony' ? 0.5 : 0.25;
+    const half = force || o.hp * 2 <= o.max, low = force || o.hp <= Math.floor(o.max * pinch);
+    if (berry === 'Sitrus Berry' && half) return `+${heal(o, Math.floor(o.max / 4) * k)} PV`;
+    if (berry === 'Oran Berry' && half) return `+${heal(o, 10 * k)} PV`;
+    if (berry === 'Berry Juice' && half) return `+${heal(o, 20)} PV`;
+    if (CONFUSE_BERRY.includes(berry) && low) return `+${heal(o, Math.floor(o.max / 3) * k)} PV`;
+    if (PINCH_STAT[berry] && low) { clampBoost(o, PINCH_STAT[berry], k); return `${STAT_FR[PINCH_STAT[berry]]} +${k}`; }
+    if (berry === 'Starf Berry' && low) return 'une stat au hasard +2 <span class="muted">(non simulé)</span>';
+    if (berry === 'Lansat Berry' && low) return 'taux de critique augmenté <span class="muted">(non simulé)</span>';
+    if (CURE_BERRY[berry] && o.status && CURE_BERRY[berry].includes(o.status)) { const st = o.status; o.status = ''; o.tox = 0; return `n'est plus ${STATUS_FR[st]}`; }
+    if (berry === 'Leppa Berry' && force) return 'PP restaurés';
+    return null;
+  }
+  // À appeler après toute perte de PV ou tout changement de statut
+  function checkItems(o, foe) {
+    if (!o || o.fainted || o.hp <= 0 || !o.item) return;
+    if (canEat(o, foe) || o.item === 'Berry Juice' && !itemsOff(o)) {
+      const it = o.item, r = eatBerry(o, it, false);
+      if (r) { consume(o); sub(`${nm(o)} mange sa ${esc(it)} : ${r}.`); if (ab(o) === 'Cheek Pouch' && !/PV/.test(r)) sub(`Bajoues : +${heal(o, Math.floor(o.max / 3))} PV.`); }
+    }
+    if (o.item === 'White Herb' && !itemsOff(o) && Object.values(o.boosts).some(v => v < 0)) {
+      for (const k in o.boosts) if (o.boosts[k] < 0) o.boosts[k] = 0;
+      consume(o); sub(`${nm(o)} utilise son White Herb : baisses de stats annulées.`);
+    }
+  }
+  // Réactions des objets après qu'une attaque offensive a touché (d > 0)
+  function onHit(me, foe, mi, moveType, d, defTypes) {
+    const se = effMult(moveType, defTypes) > 1;
+    // objets du défenseur
+    if (foe.item && !itemsOff(foe)) {
+      const it = foe.item;
+      if (RESIST_BERRY[it] === moveType && (se || it === 'Chilan Berry') && canEat(Object.assign({}, foe, { fainted: false }), me)) { consume(foe); sub(`${nm(foe)} mange sa ${esc(it)} : dégâts divisés par 2.`); }
+      else if (it === 'Air Balloon') { consume(foe); sub(`Le Ballon de ${nm(foe)} éclate.`); }
+      else if (!foe.fainted && it === 'Weakness Policy' && se) { clampBoost(foe, 'atk', 2); clampBoost(foe, 'spa', 2); consume(foe); sub(`Vulné-Assurance de ${nm(foe)} : Atq +2, Atq Spé +2.`); }
+      else if (!foe.fainted && it === 'Enigma Berry' && se && canEat(foe, me)) { const g = heal(foe, Math.floor(foe.max / 4)); consume(foe); sub(`${nm(foe)} mange sa Enigma Berry : +${g} PV.`); }
+      else if (!foe.fainted && it === 'Kee Berry' && mi.category === 'Physical' && canEat(foe, me)) { clampBoost(foe, 'def', 1); consume(foe); sub(`${nm(foe)} mange sa Kee Berry : Déf +1.`); }
+      else if (!foe.fainted && it === 'Maranga Berry' && mi.category === 'Special' && canEat(foe, me)) { clampBoost(foe, 'spd', 1); consume(foe); sub(`${nm(foe)} mange sa Maranga Berry : Déf Spé +1.`); }
+      else if ((it === 'Jaboca Berry' && mi.category === 'Physical' || it === 'Rowap Berry' && mi.category === 'Special') && canEat(Object.assign({}, foe, { fainted: false }), me)) {
+        const g = Math.floor(me.max / 8); me.hp = Math.max(0, me.hp - g); consume(foe); sub(`${nm(foe)} mange sa ${esc(it)} : ${nm(me)} perd ${g} PV.`);
+      } else if (!foe.fainted && HIT_BOOST_ITEM[it] && HIT_BOOST_ITEM[it][0] === moveType) { const st = HIT_BOOST_ITEM[it][1]; clampBoost(foe, st, 1); consume(foe); sub(`${esc(it)} de ${nm(foe)} : ${STAT_FR[st]} +1.`); }
+      else if (it === 'Rocky Helmet' && mi.flags && mi.flags.contact && ab(me) !== 'Magic Guard') { const g = Math.floor(me.max / 6); me.hp = Math.max(0, me.hp - g); sub(`Casque Brut de ${nm(foe)} : ${nm(me)} perd ${g} PV.`); }
+    }
+    if (mi.flags && mi.flags.contact && ['Rough Skin', 'Iron Barbs'].includes(ab(foe)) && ab(me) !== 'Magic Guard') { const g = Math.floor(me.max / 8); me.hp = Math.max(0, me.hp - g); sub(`${ab(foe) === 'Rough Skin' ? 'Peau Dure' : 'Épine de Fer'} : ${nm(me)} perd ${g} PV.`); }
+    // objets de l'attaquant
+    if (me.item === `${moveType} Gem` && !itemsOff(me)) { consume(me); sub(`${nm(me)} utilise son ${esc(moveType)} Gem.`); }
+    if (me.item === 'Shell Bell' && !itemsOff(me) && me.hp > 0) { const g = heal(me, Math.max(1, Math.floor(d / 8))); if (g) sub(`Grelot Coque : ${nm(me)} récupère ${g} PV.`); }
+    // attaques qui retirent / volent l'objet
+    const mv = mi.name;
+    if (foe.item && ab(foe) !== 'Sticky Hold') {
+      if (mv === 'Knock Off') { sub(`${nm(foe)} perd son ${esc(foe.item)}.`); consume(foe); }
+      else if (mv === 'Incinerate' && /Berry$/.test(foe.item)) { sub(`La ${esc(foe.item)} de ${nm(foe)} brûle.`); consume(foe); }
+      else if ((mv === 'Bug Bite' || mv === 'Pluck') && /Berry$/.test(foe.item) && !me.fainted) { const it = foe.item; consume(foe); const r = eatBerry(me, it, true); sub(`${nm(me)} mange la ${esc(it)} de ${nm(foe)}${r ? ' : ' + r : ''}.`); }
+      else if ((mv === 'Thief' || mv === 'Covet') && !me.item && !me.fainted) { me.item = foe.item; consume(foe); sub(`${nm(me)} vole le ${esc(me.item)} de ${nm(foe)}.`); }
+    }
+  }
+
   /* ---------- état ---------- */
   let SIM = null;
   const saveSim = () => R.LS.set('simu', SIM);
@@ -63,7 +141,7 @@
     const ai = t.mons.map((m, i) => { const st = A.trainerSetToState(m); const o = mk(Object.assign(st, { hp: 100 })); o.item = st.item; return o; });
     const pl = team.map(st => { const o = mk(st); o.item = st.item; return o; });
     return {
-      trainer: S.trainer, field: clone(S.field), turn: 1, pActive, aActive: 0, player: pl, ai,
+      trainer: S.trainer, field: clone(S.field), field0: clone(S.field), chain: [], turn: 1, pActive, aActive: 0, player: pl, ai,
       aFirst: true, pFirst: true, aProtect: 0, aLastMove: '', aLocked: '', log: [`Début du combat contre <b>${esc(t.name)}</b>. ${esc(N(ai[0].st.species))} est envoyé.`],
       hist: [], roll: 'avg', pCrit: false, aCrit: false, needSwitch: false, over: '',
       pChoice: null, aChoice: null,
@@ -75,6 +153,7 @@
     const o = side === 'p' ? SIM.player[i] : SIM.ai[i];
     const st = Object.assign({}, o.st, { hp: 100, boosts: o.boosts, status: o.status, item: o.item || '' });
     const p = A.mkPokemon(st);
+    if (o.lostItem && p.ability === 'Unburden') p.abilityOn = true; // Délestage : Vit ×2 après avoir perdu l'objet
     p.originalCurHP = Math.max(0, Math.min(p.maxHP(), o.hp));
     return p;
   }
@@ -156,7 +235,7 @@
         if (moveName === 'Final Gambit') d = me.hp;
         // Ceinture Force / Fermeté
         if (d >= foe.hp && foe.hp === foe.max && (foe.item === 'Focus Sash' || def.ability === 'Sturdy') && foe.max > 1) {
-          d = foe.hp - 1; text += ` (${foe.item === 'Focus Sash' ? 'Ceinture Force' : 'Fermeté'} : tient à 1 PV)`; if (foe.item === 'Focus Sash') foe.item = '';
+          d = foe.hp - 1; text += ` (${foe.item === 'Focus Sash' ? 'Ceinture Force' : 'Fermeté'} : tient à 1 PV)`; if (foe.item === 'Focus Sash') consume(foe);
         }
         d = Math.min(d, foe.hp);
         foe.hp -= d;
@@ -164,6 +243,7 @@
         if (h.max === 0) text += ' — aucun effet';
         if (foe.hp <= 0) { foe.hp = 0; foe.fainted = true; text += ` · <b style="color:var(--bad)">${esc(N(foe.st.species))} est K.O.</b>`; }
         SIM.log.push(text);
+        if (d > 0 && h.r) onHit(me, foe, mi, h.r.move.type, d, def.types);
         if (d > 0) {
           if (mi.drain) { const g = Math.floor(d * mi.drain[0] / mi.drain[1]); me.hp = Math.min(me.max, me.hp + g); SIM.log.push(`&nbsp;&nbsp;↳ récupère ${g} PV.`); }
           if (mi.recoil && att.ability !== 'Rock Head' && att.ability !== 'Magic Guard') { const g = Math.max(1, Math.floor(d * mi.recoil[0] / mi.recoil[1])); me.hp = Math.max(0, me.hp - g); SIM.log.push(`&nbsp;&nbsp;↳ subit ${g} PV de contrecoup.`); }
@@ -174,6 +254,7 @@
         if (me.hp <= 0 && !me.fainted) { me.fainted = true; SIM.log.push(`&nbsp;&nbsp;↳ <b style="color:var(--bad)">${esc(N(me.st.species))} est K.O.</b>`); }
       }
       if (SELF_BOOST[moveName] && !me.fainted && d >= 0) { for (const k in SELF_BOOST[moveName]) clampBoost(me, k, SELF_BOOST[moveName][k]); }
+      checkItems(foe, me); checkItems(me, foe);
     } else {
       // Attaques de statut
       if (SELF_BOOST[moveName]) { for (const k in SELF_BOOST[moveName]) clampBoost(me, k, SELF_BOOST[moveName][k]); text += ` : ${Object.entries(SELF_BOOST[moveName]).map(([k, v]) => `${STAT_FR[k]} ${v > 0 ? '+' : ''}${v}`).join(', ')}`; }
@@ -192,6 +273,7 @@
       else if (['Rain Dance', 'Sunny Day', 'Sandstorm', 'Hail', 'Snowscape'].includes(moveName)) { SIM.field.weather = ({ 'Rain Dance': 'Rain', 'Sunny Day': 'Sun', Sandstorm: 'Sand', Hail: 'Hail', Snowscape: 'Snow' })[moveName]; text += ' (météo changée)'; }
       else text += ' <span class="muted">(effet non simulé)</span>';
       SIM.log.push(text);
+      checkItems(foe, me); checkItems(me, foe);
     }
     if (SELF_KO.includes(moveName) && !me.fainted) { me.hp = 0; me.fainted = true; SIM.log.push(`&nbsp;&nbsp;↳ <b style="color:var(--bad)">${esc(N(me.st.species))} est K.O.</b> (${esc(moveName)})`); }
   }
@@ -205,6 +287,8 @@
     const sp = +SIM.field[side + 'Spikes'] || 0;
     if (sp && !p.types.includes('Flying') && p.ability !== 'Levitate' && o.item !== 'Air Balloon') d += Math.floor(o.max * [0, 1 / 8, 1 / 6, 1 / 4][sp]);
     if (d > 0) { o.hp = Math.max(0, o.hp - d); SIM.log.push(`&nbsp;&nbsp;↳ ${esc(N(o.st.species))} subit ${d} PV de pièges à l'entrée.`); if (!o.hp) { o.fainted = true; SIM.log.push(`&nbsp;&nbsp;↳ <b style="color:var(--bad)">${esc(N(o.st.species))} est K.O.</b>`); } }
+    if (o.item === 'Air Balloon' && !o.fainted) sub(`${nm(o)} flotte grâce à son Ballon.`);
+    checkItems(o, side === 'p' ? SIM.ai[SIM.aActive] : SIM.player[SIM.pActive]);
   }
 
   function endOfTurn() {
@@ -214,14 +298,16 @@
       const p = mon(side, side === 'p' ? SIM.pActive : SIM.aActive);
       const mg = p.ability === 'Magic Guard';
       const name = esc(N(o.st.species));
+      const foeO = side === 'p' ? SIM.ai[SIM.aActive] : SIM.player[SIM.pActive];
       const w = SIM.field.weather;
-      if (!mg && w === 'Sand' && !p.types.some(t => ['Rock', 'Ground', 'Steel'].includes(t)) && !['Sand Veil', 'Sand Rush', 'Sand Force', 'Overcoat'].includes(p.ability) && o.item !== 'Safety Goggles') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} subit la tempête de sable (−${d}).`); }
-      if (!mg && w === 'Hail' && !p.types.includes('Ice') && !['Ice Body', 'Snow Cloak', 'Overcoat'].includes(p.ability) && o.item !== 'Safety Goggles') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} subit la grêle (−${d}).`); }
-      if (!mg && o.status === 'brn') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} souffre de sa brûlure (−${d}).`); }
-      if (!mg && o.status === 'psn' && p.ability !== 'Poison Heal') { const d = Math.max(1, Math.floor(o.max / 8)); o.hp -= d; SIM.log.push(`${name} souffre du poison (−${d}).`); }
-      if (!mg && o.status === 'tox' && p.ability !== 'Poison Heal') { o.tox = (o.tox || 0) + 1; const d = Math.max(1, Math.floor(o.max * o.tox / 16)); o.hp -= d; SIM.log.push(`${name} souffre du poison grave (−${d}).`); }
+      if (!mg && w === 'Sand' && !p.types.some(t => ['Rock', 'Ground', 'Steel'].includes(t)) && !['Sand Veil', 'Sand Rush', 'Sand Force', 'Overcoat'].includes(p.ability) && o.item !== 'Safety Goggles') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} subit la tempête de sable (−${d}).`); checkItems(o, foeO); }
+      if (!mg && w === 'Hail' && !p.types.includes('Ice') && !['Ice Body', 'Snow Cloak', 'Overcoat'].includes(p.ability) && o.item !== 'Safety Goggles') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} subit la grêle (−${d}).`); checkItems(o, foeO); }
+      if (!mg && o.status === 'brn') { const d = Math.max(1, Math.floor(o.max / 16)); o.hp -= d; SIM.log.push(`${name} souffre de sa brûlure (−${d}).`); checkItems(o, foeO); }
+      if (!mg && o.status === 'psn' && p.ability !== 'Poison Heal') { const d = Math.max(1, Math.floor(o.max / 8)); o.hp -= d; SIM.log.push(`${name} souffre du poison (−${d}).`); checkItems(o, foeO); }
+      if (!mg && o.status === 'tox' && p.ability !== 'Poison Heal') { o.tox = (o.tox || 0) + 1; const d = Math.max(1, Math.floor(o.max * o.tox / 16)); o.hp -= d; SIM.log.push(`${name} souffre du poison grave (−${d}).`); checkItems(o, foeO); }
       if (o.hp > 0 && (o.item === 'Leftovers' || (o.item === 'Black Sludge' && p.types.includes('Poison')))) { const g = Math.min(o.max - o.hp, Math.max(1, Math.floor(o.max / 16))); if (g > 0) { o.hp += g; SIM.log.push(`${name} récupère ${g} PV (${o.item === 'Leftovers' ? 'Restes' : 'Boue Noire'}).`); } }
-      if (o.hp > 0 && o.item === 'Sitrus Berry' && o.hp * 2 <= o.max) { const g = Math.floor(o.max / 4); o.hp = Math.min(o.max, o.hp + g); o.item = ''; SIM.log.push(`${name} mange sa Baie Sitrus (+${g}).`); }
+      if (o.hp > 0 && !o.status && !itemsOff(o) && (o.item === 'Toxic Orb' || o.item === 'Flame Orb')) { const stt = o.item === 'Toxic Orb' ? 'tox' : 'brn'; const immune = stt === 'tox' ? p.types.some(t => t === 'Poison' || t === 'Steel') : p.types.includes('Fire'); if (!immune) { o.status = stt; o.tox = 0; SIM.log.push(`${name} est ${STATUS_FR[stt]} par son ${esc(o.item)}.`); } }
+      checkItems(o, foeO);
       if (o.hp <= 0 && !o.fainted) { o.hp = 0; o.fainted = true; SIM.log.push(`<b style="color:var(--bad)">${name} est K.O.</b>`); }
     }
   }
@@ -293,6 +379,37 @@
     saveSim();
   }
 
+
+  /* ---------- enchaîner un autre combat (PV, statuts et objets conservés) ---------- */
+  function chainSim(ti) {
+    const t = R.TR[ti]; if (!t || !SIM) return false;
+    const prev = SIM;
+    const hist = prev.hist; hist.push(JSON.stringify(Object.assign({}, prev, { hist: [] }))); if (hist.length > 60) hist.shift();
+    const ai = t.mons.map(m => { const st = A.trainerSetToState(m); const p = A.mkPokemon(Object.assign({}, st, { hp: 100, boosts: {} })); return { st, max: p.maxHP(), hp: p.maxHP(), status: '', boosts: {}, fainted: false, tox: 0, item: st.item }; });
+    const player = prev.player.map(o => Object.assign(clone(o), { boosts: {} }));
+    // entre deux combats : boosts, pièges, écrans, Distorsion et météo posée par attaque disparaissent
+    const field = clone(prev.field0 || prev.field);
+    for (const k in field) if (/^[pa][A-Z]/.test(k)) field[k] = typeof field[k] === 'number' ? 0 : false;
+    field.trickRoom = false;
+    const pActive = Math.max(0, player.findIndex(o => !o.fainted));
+    const left = player.filter(o => !o.fainted).map(o => `${nm(o)} ${Math.round(o.hp / o.max * 100)} %${o.status ? ' (' + STATUS_FR[o.status] + ')' : ''}`).join(', ');
+    SIM = {
+      trainer: ti, field, field0: prev.field0 || prev.field, chain: (prev.chain || []).concat([prev.trainer]), turn: 1, pActive, aActive: 0, player, ai,
+      aFirst: true, pFirst: true, aProtect: 0, aLastMove: '', aLocked: '', hist, roll: prev.roll, pCrit: false, aCrit: false, needSwitch: false, over: '',
+      pChoice: null, aChoice: null,
+      log: prev.log.concat([`<div class="sim-turn">═══ Combat ${(prev.chain || []).length + 2} : ${esc(t.name)} ═══</div>`,
+        `Sans soin depuis le combat précédent : ${left}.`, `Tu envoies <b>${nm(player[pActive])}</b>. ${esc(t.name)} envoie <b>${nm(ai[0])}</b>.`]),
+    };
+    return true;
+  }
+  function chainBox() {
+    const next = R.TR[SIM.trainer + 1];
+    return `<div class="f" style="margin-top:8px"><label>Enchaîner contre</label><input id="chainTr" list="dl-simtr" value="${esc(next ? next.name : '')}" placeholder="Rechercher un dresseur…">
+      <datalist id="dl-simtr">${R.TR.map(t => `<option value="${esc(t.name)}">`).join('')}</datalist></div>
+      <p class="small muted">Ton équipe garde ses PV, statuts, K.O. et objets consommés (pas de Centre Pokémon entre les deux), par exemple les deux sbires du Musée.</p>
+      <p><button class="primary" data-chain>Enchaîner le combat ▶</button></p>`;
+  }
+
   /* ---------- rendu ---------- */
   const bar = o => { const p = Math.max(0, Math.round(o.hp / o.max * 100)); return `<div class="hpbar"><div style="width:${p}%;background:${p > 50 ? 'var(--good)' : p > 20 ? 'var(--warn)' : 'var(--bad)'}"></div></div>`; };
   const boostsTxt = o => Object.entries(o.boosts || {}).filter(([, v]) => v).map(([k, v]) => `${STAT_FR[k]} ${v > 0 ? '+' : ''}${v}`).join(' · ');
@@ -307,7 +424,7 @@
     if (!SIM) return '<h1>Préjouer un combat</h1><p>Choisis d\'abord un dresseur dans le <a href="#/calc">calculateur</a>.</p>';
     { const tk = ++renderToken; setTimeout(() => bind(tk)); }
     return `<h1>Préjouer un combat</h1>
-      <p class="small muted">Simulation tour par tour contre <b>${esc(R.TR[SIM.trainer].name)}</b> avec ${R.Box.all().length ? 'ton équipe (modifiable ci-dessous, Équipe + PC)' : 'le Pokémon du calculateur'}. L'IA est prédite avec le document IA 1.07 et le barème officiel d'envoi. Précision supposée à 100 %, effets secondaires aléatoires ignorés.
+      <p class="small muted">Simulation tour par tour contre <b>${esc(R.TR[SIM.trainer].name)}</b>${SIM.chain && SIM.chain.length ? ` <span class="pill">combat ${SIM.chain.length + 1} enchaîné après ${SIM.chain.map(i => esc(R.TR[i] ? R.TR[i].name : '?')).join(', ')}</span>` : ''} avec ${R.Box.all().length ? 'ton équipe (modifiable ci-dessous, Équipe + PC)' : 'le Pokémon du calculateur'}. L'IA est prédite avec le document IA 1.07 et le barème officiel d'envoi. Précision supposée à 100 %, effets secondaires aléatoires ignorés.
       <a href="#/simu?new=1">Recommencer</a> · <a href="#/calc">Retour au calculateur</a></p>
       ${teamPicker()}
       <div id="simbody"></div>`;
@@ -330,7 +447,7 @@
     const plTeam = SIM.player.map((o, i) => `<div class="slot ${i === SIM.pActive ? 'on' : ''} ${o.fainted ? 'ko' : ''}" ${!o.fainted && i !== SIM.pActive ? `data-psw="${i}"` : ''} title="${esc(N(o.st.species))} — ${hpLine(o)}${!o.fainted && i !== SIM.pActive ? ' — clique pour switcher' : ''}">${R.sprite(o.st.species, 'sm')}${bar(o)}</div>`).join('');
 
     let action = '';
-    if (SIM.over) action = `<div class="card"><h2>${SIM.over === 'win' ? '🏆 Victoire' : '💀 Défaite'}</h2><p>Combat terminé en ${SIM.turn - 1} tours. <a href="#/simu?new=1">Recommencer</a> ou <button data-undo>Annuler le dernier tour</button></p></div>`;
+    if (SIM.over) action = `<div class="card"><h2>${SIM.over === 'win' ? '🏆 Victoire' : '💀 Défaite'}</h2><p>Combat terminé en ${SIM.turn - 1} tours. <a href="#/simu?new=1">Recommencer</a> ou <button data-undo>Annuler le dernier tour</button></p>${SIM.over === 'win' ? chainBox() : ''}</div>`;
     else if (SIM.needSwitch) action = `<div class="card"><h2>${esc(N(pa.st.species))} est K.O. : choisis ton prochain Pokémon</h2><div class="party">${SIM.player.map((o, i) => o.fainted ? '' : `<div class="slot" data-pnext="${i}">${R.sprite(o.st.species, 'sm')}<div class="small">${esc(N(o.st.species))}</div>${bar(o)}</div>`).join('')}</div>
       ${pred === null ? nextPreview() : ''}<p><button data-undo>Annuler le dernier tour</button></p></div>`;
     else if (pred) {
@@ -426,7 +543,8 @@
       else if (t.dataset.amove) { SIM.aChoice = { type: 'move', move: t.dataset.amove }; }
       else if (t.dataset.aswitch !== undefined) { SIM.aChoice = { type: 'switch', idx: +t.dataset.aswitch }; }
       else if (t.dataset.play !== undefined) { if (SIM.pChoice) playTurn(); }
-      else if (t.dataset.undo !== undefined) { const h = SIM.hist.pop(); if (h) { const keep = SIM.hist; SIM = JSON.parse(h); SIM.hist = keep; SIM.pChoice = null; SIM.aChoice = null; } }
+      else if (t.dataset.chain !== undefined) { const v = (document.getElementById('chainTr') || {}).value || ''; const i = R.TR.findIndex(x => x.name === v.trim()); if (i < 0 || !chainSim(i)) { R.toast && R.toast('Dresseur introuvable'); return; } saveSim(); R.route(); return; }
+      else if (t.dataset.undo !== undefined) { const h = SIM.hist.pop(); if (h) { const keep = SIM.hist, tr0 = SIM.trainer; SIM = JSON.parse(h); SIM.hist = keep; SIM.pChoice = null; SIM.aChoice = null; if (SIM.trainer !== tr0) { saveSim(); R.route(); return; } } }
       else return;
       saveSim(); draw();
     });
