@@ -142,7 +142,7 @@
     const ai = t.mons.map((m, i) => { const st = A.trainerSetToState(m); const o = mk(Object.assign(st, { hp: 100 })); o.item = st.item; return o; });
     const pl = team.map(st => { const o = mk(st); o.item = st.item; return o; });
     return {
-      trainer: S.trainer, field: clone(S.field), field0: clone(S.field), chain: [], turn: 1, pActive, aActive: 0, player: pl, ai,
+      trainer: S.trainer, boxDate: R.Box.get().date, field: clone(S.field), field0: clone(S.field), chain: [], turn: 1, pActive, aActive: 0, player: pl, ai,
       aFirst: true, pFirst: true, aProtect: 0, aLastMove: '', aLocked: '', log: [`Début du combat contre <b>${esc(t.name)}</b>. ${esc(N(ai[0].st.species))} est envoyé.`],
       hist: [], roll: 'avg', pCrit: false, aCrit: false, needSwitch: false, over: '',
       pChoice: null, aChoice: null,
@@ -421,12 +421,15 @@
   function render(q) {
     R = window.RNB; A = window.RNBCalcView.api;
     SIM = R.LS.get('simu', null);
+    const boxChanged = SIM && SIM.boxDate !== R.Box.get().date;
+    if (boxChanged && SIM.turn === 1 && !(SIM.chain || []).length) SIM = null; // combat pas commencé : on prend la nouvelle sauvegarde
     if ((q && q.new) || !SIM || !R.TR[SIM.trainer]) { SIM = newSim(); if (SIM) saveSim(); history.replaceState(null, '', '#/simu'); }
     if (!SIM) return '<h1>Préjouer un combat</h1><p>Choisis d\'abord un dresseur dans le <a href="#/calc">calculateur</a>.</p>';
     { const tk = ++renderToken; setTimeout(() => bind(tk)); }
     return `<h1>Préjouer un combat</h1>
       <p class="small muted">Simulation tour par tour contre <b>${esc(R.TR[SIM.trainer].name)}</b>${SIM.chain && SIM.chain.length ? ` <span class="pill">combat ${SIM.chain.length + 1} enchaîné après ${SIM.chain.map(i => esc(R.TR[i] ? R.TR[i].name : '?')).join(', ')}</span>` : ''} avec ${R.Box.all().length ? 'ton équipe (modifiable ci-dessous, Équipe + PC)' : 'le Pokémon du calculateur'}. L'IA est prédite avec le document IA 1.07 et le barème officiel d'envoi. Précision supposée à 100 %, effets secondaires aléatoires ignorés.
       <a href="#/simu?new=1">Recommencer</a> · <a href="#/calc">Retour au calculateur</a></p>
+      ${SIM.boxDate !== R.Box.get().date ? '<div class="note">Tu as importé une nouvelle sauvegarde depuis le début de ce combat. <a href="#/simu?new=1">Recommence</a> pour utiliser tes Pokémon à jour.</div>' : ''}
       ${teamPicker()}
       <div id="simbody"></div>`;
   }

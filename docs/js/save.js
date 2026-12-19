@@ -1,5 +1,6 @@
 /* Lecteur de sauvegarde Run & Bun (.sav, base Pokémon Émeraude).
  * Lecture seule, 100 % locale. Structure Gen 3 standard + champs propres à Run & Bun :
+ *  - IV décalés d'un bit dans leur mot (bits 1-30 au lieu de 0-29)
  *  - nature forcée (bits 16-20 du 3e mot du bloc Croissance), 25+ = nature issue du PID
  *  - slot de talent (bits 29-30 du 3e mot du bloc Divers)
  *  - numéros d'espèces / capacités / objets propres à la ROM (tables RNB_SAVE)
@@ -85,7 +86,9 @@
       hiddenNature: (g[2] >>> 16) & 0x1F,
       moveIds: [a[0] & 0xFFFF, a[0] >>> 16, a[1] & 0xFFFF, a[1] >>> 16],
       evs: { hp: e[0] & 0xFF, atk: (e[0] >>> 8) & 0xFF, def: (e[0] >>> 16) & 0xFF, spe: e[0] >>> 24, spa: e[1] & 0xFF, spd: (e[1] >>> 8) & 0xFF },
-      ivs: { hp: m[1] & 0x1F, atk: (m[1] >>> 5) & 0x1F, def: (m[1] >>> 10) & 0x1F, spe: (m[1] >>> 15) & 0x1F, spa: (m[1] >>> 20) & 0x1F, spd: (m[1] >>> 25) & 0x1F },
+      // Run & Bun décale les IV d'un bit (bit 0 réservé) : PV bits 1-5, Atq 6-10, Déf 11-15, Vit 16-20, AtqS 21-25, DéfS 26-30.
+      // Vérifié contre les stats calculées par le jeu (octets 88-99 de l'équipe).
+      ivs: (iw => ({ hp: iw & 0x1F, atk: (iw >>> 5) & 0x1F, def: (iw >>> 10) & 0x1F, spe: (iw >>> 15) & 0x1F, spa: (iw >>> 20) & 0x1F, spd: (iw >>> 25) & 0x1F }))(m[1] >>> 1),
       isEgg: !!flagsEgg,
       abilitySlot: (m[2] >>> 29) & 3,
       metLevel: (m[0] >>> 16) & 0x7F,
@@ -111,7 +114,7 @@
       species: name, nickname: raw.nickname, level: raw.level,
       nature, ability, item: raw.heldItem ? (T.items[raw.heldItem] || '') : '',
       ivs: raw.ivs, evs: raw.evs, moves, where,
-      curHP: raw.curHP, maxHP: raw.maxHP, status: raw.status || '',
+      curHP: raw.curHP, maxHP: raw.maxHP, status: raw.status || '', stats: raw.stats || null,
     };
   }
 
@@ -164,6 +167,7 @@
       raw.level = u8(b, o + 84);
       raw.curHP = u16(b, o + 86);
       raw.maxHP = u16(b, o + 88);
+      raw.stats = { hp: raw.maxHP, atk: u16(b, o + 90), def: u16(b, o + 92), spe: u16(b, o + 94), spa: u16(b, o + 96), spd: u16(b, o + 98) }; // stats calculées par le jeu
       party.push(toSet(raw, 'Équipe'));
     }
 

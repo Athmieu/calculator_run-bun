@@ -47,7 +47,7 @@
   async function importSaveFile(file) {
     const buf = await file.arrayBuffer();
     const res = window.RNBSave.parseSave(buf);
-    const data = { party: res.party, boxes: res.boxes, date: new Date().toISOString(), file: file.name };
+    const data = { party: res.party, boxes: res.boxes, date: new Date().toISOString(), file: file.name, v: 2 }; // v2 : IV décalés d'un bit corrigés
     Box.set(data);
     const n = res.party.length + res.boxes.flat().length;
     toast(`Sauvegarde importée : ${res.party.length} Pokémon dans l'équipe, ${n - res.party.length} dans le PC.`);
@@ -467,7 +467,7 @@
       const clr = $('#clr'); if (clr) clr.addEventListener('click', () => { if (confirm('Effacer la sauvegarde importée de ce navigateur ?')) { Box.set({ party: [], boxes: [], date: null }); route(); } });
     });
     let k = 0;
-    return `<h1>Mon équipe</h1>
+    return `<h1>Mon équipe</h1>${b.date && !b.v ? '<div class="note"><b>Réimporte ta sauvegarde :</b> les IV de cet import étaient mal lus (corrigé depuis). Le calculateur et le simulateur se mettront à jour automatiquement.</div>' : ''}
       <div class="drop" id="drop"><b>Glisse ton fichier .sav ici</b> ou clique pour le choisir<div class="small muted">Lecture 100 % locale dans ton navigateur, rien n'est envoyé. Formats : .sav (mGBA, VBA, myBoy…), .srm (RetroArch). Pense à sauvegarder en jeu avant d'exporter.</div></div>
       <input type="file" id="savf" accept=".sav,.srm,.sa1,.bin" hidden>
       ${b.date ? `<p class="small muted">Import du ${new Date(b.date).toLocaleString('fr-FR')}${b.file ? ' — ' + esc(b.file) : ''}. <button id="clr">Effacer</button></p>

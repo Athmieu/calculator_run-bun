@@ -319,12 +319,16 @@
       history.replaceState(null, '', '#/calc');
     }
     if (S.trainer == null) { const cap = R.currentCap(); S.trainer = 0; }
+    // Nouvelle sauvegarde importée : on recharge le Pokémon choisi (IV, niveau, attaques, évolution…)
+    { const bx = R.Box.get();
+      if (S.player.from && bx.date && S.player.boxDate !== bx.date) { const m = R.Box.all().find(x => x.uid === S.player.from); if (m) S.player = playerFromBox(m); else S.player.boxDate = bx.date; save(); } }
     { const tk = ++renderToken; setTimeout(() => bind(tk)); };
     const box = R.Box.all();
     const t = R.TR[S.trainer];
     const cap = R.currentCap();
     return `${datalists()}<h1>Calculateur</h1>
       <p><a class="pill" href="#/simu?new=1" style="border-color:var(--acc);color:var(--acc)">▶ Préjouer ce combat tour par tour</a></p>
+      ${R.Box.get().date && !R.Box.get().v ? '<div class="note"><a href="#/equipe">Réimporte ta sauvegarde</a> : les IV de l\'ancien import étaient mal lus.</div>' : ''}
       <p class="small muted">Moteur de dégâts Run &amp; Bun (calc de Dekzeh / SylmarDev). Level cap actuel : <b>${cap.cap}</b>. Clique sur un Pokémon adverse pour le rendre actif, sur KO pour le marquer K.O., sur une attaque pour le détail.</p>
       <div id="results"></div>
       <div class="calc">
@@ -353,7 +357,7 @@
   }
 
   function playerFromBox(m) {
-    return { species: m.species, level: m.level, nature: m.nature, ability: m.ability, item: m.item, ivs: { ...m.ivs }, evs: { ...m.evs }, moves: m.moves.slice(0, 4), hp: m.curHP && m.maxHP ? Math.max(1, Math.round(m.curHP / m.maxHP * 100)) : 100, status: m.status || '', boosts: {}, from: m.uid };
+    return { species: m.species, level: m.level, nature: m.nature, ability: m.ability, item: m.item, ivs: { ...m.ivs }, evs: { ...m.evs }, moves: m.moves.slice(0, 4), hp: m.curHP && m.maxHP ? Math.max(1, Math.round(m.curHP / m.maxHP * 100)) : 100, status: m.status || '', boosts: {}, from: m.uid, boxDate: R.Box.get().date };
   }
 
   /* ---------- carte « Terrain & effets » et bandeau des effets du lieu ---------- */
