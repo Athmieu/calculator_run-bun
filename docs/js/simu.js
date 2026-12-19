@@ -18,7 +18,7 @@
     'Bulk Up': { atk: 1, def: 1 }, 'Quiver Dance': { spa: 1, spd: 1, spe: 1 }, 'Shell Smash': { atk: 2, spa: 2, spe: 2, def: -1, spd: -1 },
     'Agility': { spe: 2 }, 'Rock Polish': { spe: 2 }, 'Autotomize': { spe: 2 }, 'Iron Defense': { def: 2 }, 'Acid Armor': { def: 2 }, 'Barrier': { def: 2 },
     'Amnesia': { spd: 2 }, 'Coil': { atk: 1, def: 1 }, 'Hone Claws': { atk: 1 }, 'Work Up': { atk: 1, spa: 1 }, 'Growth': { atk: 1, spa: 1 },
-    'Tail Glow': { spa: 3 }, 'Cosmic Power': { def: 1, spd: 1 }, 'Defend Order': { def: 1, spd: 1 }, 'Cotton Guard': { def: 3 }, 'Howl': { atk: 1 },
+    'Tail Glow': { spa: 3 }, 'Cosmic Power': { def: 1, spd: 1 }, 'Cotton Guard': { def: 3 }, 'Howl': { atk: 1 },
     'Shift Gear': { atk: 1, spe: 2 }, 'Victory Dance': { atk: 1, def: 1, spe: 1 }, 'No Retreat': { atk: 1, def: 1, spa: 1, spd: 1, spe: 1 },
     'Curse': { atk: 1, def: 1, spe: -1 }, 'Meditate': { atk: 1 }, 'Sharpen': { atk: 1 }, 'Harden': { def: 1 }, 'Withdraw': { def: 1 }, 'Defense Curl': { def: 1 },
     'Charge Beam': { spa: 1 }, 'Power-Up Punch': { atk: 1 }, 'Flame Charge': { spe: 1 }, 'Close Combat': { def: -1, spd: -1 }, 'Superpower': { atk: -1, def: -1 },
@@ -26,6 +26,7 @@
     'Hammer Arm': { spe: -1 }, 'Ice Hammer': { spe: -1 }, 'V-create': { def: -1, spd: -1, spe: -1 }, 'Dragon Ascent': { def: -1, spd: -1 }, 'Headlong Rush': { def: -1, spd: -1 },
   };
   const FOE_DROP = {
+    'Rock Smash': { def: -1 }, // Run & Bun : 100 %
     'Icy Wind': { spe: -1 }, 'Electroweb': { spe: -1 }, 'Rock Tomb': { spe: -1 }, 'Mud Shot': { spe: -1 }, 'Low Sweep': { spe: -1 }, 'Bulldoze': { spe: -1 },
     'Snarl': { spa: -1 }, 'Struggle Bug': { spa: -1 }, 'Mystical Fire': { spa: -1 }, 'Skitter Smack': { spa: -1 }, 'Spirit Break': { spa: -1 },
     'Trop Kick': { atk: -1 }, 'Lunge': { atk: -1 }, 'Breaking Swipe': { atk: -1 }, 'Acid Spray': { spd: -2 }, 'Fire Lash': { def: -1 },
@@ -35,11 +36,11 @@
   };
   const STATUS_MOVE = {
     'Thunder Wave': 'par', 'Stun Spore': 'par', 'Glare': 'par', 'Nuzzle': 'par', 'Zap Cannon': 'par',
-    'Will-O-Wisp': 'brn', 'Toxic': 'tox', 'Poison Powder': 'psn', 'Poison Gas': 'psn', 'Toxic Thread': 'psn',
+    'Will-O-Wisp': 'brn', 'Toxic': 'tox', 'Smog': 'psn' /* Run & Bun : 100 % */, 'Poison Powder': 'psn', 'Poison Gas': 'psn', 'Toxic Thread': 'psn',
     'Spore': 'slp', 'Sleep Powder': 'slp', 'Hypnosis': 'slp', 'Sing': 'slp', 'Grass Whistle': 'slp', 'Lovely Kiss': 'slp', 'Dark Void': 'slp',
   };
   const HEAL_HALF = ['Recover', 'Roost', 'Slack Off', 'Soft-Boiled', 'Milk Drink', 'Heal Order', 'Shore Up', 'Morning Sun', 'Synthesis', 'Moonlight', 'Strength Sap'];
-  const PROTECT = ['Protect', 'Detect', "King's Shield", 'Spiky Shield', 'Baneful Bunker', 'Obstruct', 'Silk Trap'];
+  const PROTECT = ['Protect', 'Detect', 'Defend Order' /* Run & Bun : fonctionne comme Abri */, "King's Shield", 'Spiky Shield', 'Baneful Bunker', 'Obstruct', 'Silk Trap'];
   const SELF_KO = ['Explosion', 'Self-Destruct', 'Misty Explosion', 'Memento', 'Final Gambit', 'Healing Wish', 'Lunar Dance'];
   const STAT_FR = { atk: 'Atq', def: 'Déf', spa: 'Atq Spé', spd: 'Déf Spé', spe: 'Vit' };
   const STATUS_FR = { par: 'paralysé', brn: 'brûlé', psn: 'empoisonné', tox: 'gravement empoisonné', slp: 'endormi', frz: 'gelé' };
@@ -71,7 +72,7 @@
     if (berry === 'Sitrus Berry' && half) return `+${heal(o, Math.floor(o.max / 4) * k)} PV`;
     if (berry === 'Oran Berry' && half) return `+${heal(o, 10 * k)} PV`;
     if (berry === 'Berry Juice' && half) return `+${heal(o, 20)} PV`;
-    if (CONFUSE_BERRY.includes(berry) && low) return `+${heal(o, Math.floor(o.max / 3) * k)} PV`;
+    if (CONFUSE_BERRY.includes(berry) && low) return `+${heal(o, Math.floor(o.max / 2) * k)} PV`; // Run & Bun : 1/2 PV à 1/4
     if (PINCH_STAT[berry] && low) { clampBoost(o, PINCH_STAT[berry], k); return `${STAT_FR[PINCH_STAT[berry]]} +${k}`; }
     if (berry === 'Starf Berry' && low) return 'une stat au hasard +2 <span class="muted">(non simulé)</span>';
     if (berry === 'Lansat Berry' && low) return 'taux de critique augmenté <span class="muted">(non simulé)</span>';
@@ -118,7 +119,7 @@
       if (mv === 'Knock Off') { sub(`${nm(foe)} perd son ${esc(foe.item)}.`); consume(foe); }
       else if (mv === 'Incinerate' && /Berry$/.test(foe.item)) { sub(`La ${esc(foe.item)} de ${nm(foe)} brûle.`); consume(foe); }
       else if ((mv === 'Bug Bite' || mv === 'Pluck') && /Berry$/.test(foe.item) && !me.fainted) { const it = foe.item; consume(foe); const r = eatBerry(me, it, true); sub(`${nm(me)} mange la ${esc(it)} de ${nm(foe)}${r ? ' : ' + r : ''}.`); }
-      else if ((mv === 'Thief' || mv === 'Covet') && !me.item && !me.fainted) { me.item = foe.item; consume(foe); sub(`${nm(me)} vole le ${esc(me.item)} de ${nm(foe)}.`); }
+      // Run & Bun : Larcin et Implore ne volent plus d'objet
     }
   }
 

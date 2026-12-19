@@ -29,6 +29,7 @@
     trainer: null, active: 0, fainted: {}, ai: {},
     field: defaultField(),
     autoFx: null, // effets du lieu appliqués automatiquement : {trainer, place, labels, notes, applied: {clé: {v, prev}}, removed}
+    entryOn: true, // talents à l'entrée (Intimidation…) appliqués automatiquement
     opt: { firstTurnOutAiOpt: true, playerFirstTurnOutAiOpt: false, suckerPunchAiOpt: false, protectLastAiOpt: false, protectLastTwoAiOpt: false, playerCharmedOrConfusedAiOpt: false, encoreAiOpt: false },
   });
   let S;
@@ -184,7 +185,80 @@
       <div class="f"><label>Statut</label>${sel(p + '.status', STATUS, st.status || '')}</div>
       ${editable ? `<div class="moves-in">${[0, 1, 2, 3].map(i => `<input list="dl-moves" placeholder="Attaque ${i + 1}" data-k="player.moves.${i}" value="${R.esc(st.moves[i] || '')}">`).join('')}</div>` : `<div class="small muted">${st.moves.map(R.esc).join(' / ')}</div>`}
       <details ${editable ? '' : ''}><summary>IV / EV</summary>${editable ? ivev : `<div class="small muted">IV : ${R.STATS.map(([k, l]) => `${l} ${st.ivs[k]}`).join(', ')} · EV : 0</div>`}</details>
-      ${boostPanel(p, st)}`;
+      ${boostPanel(p, st, (() => { try { return boostsAll(); } catch (e) { return null; } })())}`;
+  }
+
+  /* ---------- changements de stats automatiques : talents d'entrée et effets d'attaque ---------- */
+  const clamp6 = v => Math.max(-6, Math.min(6, v));
+  const addB = (a, b) => { const o = Object.assign({}, a); for (const k in b) o[k] = clamp6((o[k] || 0) + b[k]); for (const k in o) if (!o[k]) delete o[k]; return o; };
+  const STATFR = { atk: 'Atq', def: 'Déf', spa: 'AtqS', spd: 'DéfS', spe: 'Vit' };
+  const fmtB = d => Object.entries(d).filter(([, v]) => v).map(([k, v]) => `${STATFR[k]} ${v > 0 ? '+' : '−'}${Math.abs(v)}`).join(', ');
+  const ABFR = n => T.abilityLabel ? T.abilityLabel(n) : n;
+  // Changement de stats subi par un Pokémon dont le talent est `abil` (byFoe : causé par l'adversaire)
+  function statChange(abil, delta, byFoe) {
+    let d = Object.assign({}, delta); const notes = [];
+    if (byFoe) {
+      const drop = ks => { const hit = ks.filter(k => d[k] < 0); hit.forEach(k => delete d[k]); return hit.length > 0; };
+      if (['Clear Body', 'White Smoke', 'Full Metal Body'].includes(abil) && drop(Object.keys(d))) notes.push(`bloqué par ${ABFR(abil)}`);
+      if (abil === 'Hyper Cutter' && drop(['atk'])) notes.push(`Atq protégée par ${ABFR(abil)}`);
+      if (abil === 'Big Pecks' && drop(['def'])) notes.push(`Déf protégée par ${ABFR(abil)}`);
+    }
+    if (abil === 'Contrary') { for (const k in d) d[k] = -d[k]; if (Object.keys(d).length) notes.push(ABFR(abil) + ' : inversé'); }
+    if (abil === 'Simple') { for (const k in d) d[k] *= 2; if (Object.keys(d).length) notes.push(ABFR(abil) + ' : doublé'); }
+    if (byFoe && Object.values(d).some(v => v < 0)) {
+      if (abil === 'Defiant') { d.atk = (d.atk || 0) + 2; notes.push(ABFR(abil) + ' : Atq +2'); }
+      if (abil === 'Competitive') { d.spa = (d.spa || 0) + 2; notes.push(ABFR(abil) + ' : AtqS +2'); }
+    }
+    return { d, notes };
+  }
+  // Talents qui modifient les stats à l'entrée sur le terrain
+  function entryFx(pSt, aSt) {
+    const res = { player: { b: {}, notes: [] }, ai: { b: {}, notes: [] } };
+    if (!pSt || !aSt) return res;
+    const put = (side, d, txt) => { res[side].b = addB(res[side].b, d); res[side].notes.push(txt + (fmtB(d) ? ' : ' + fmtB(d) : '')); };
+    for (const [me, st, foe, fst] of [['player', pSt, 'ai', aSt], ['ai', aSt, 'player', pSt]]) {
+      const a = st.ability, src = `${ABFR(a)} de ${N(st.species)}`;
+      if (a === 'Intimidate') {
+        const fa = fst.ability;
+        if (['Inner Focus', 'Oblivious', 'Own Tempo', 'Scrappy'].includes(fa)) res[foe].notes.push(`${src} bloquée par ${ABFR(fa)}`);
+        else if (fa === 'Guard Dog') put(foe, { atk: 1 }, `${src} (${ABFR(fa)})`);
+        else {
+          const r = statChange(fa, { atk: -1 }, true);
+          if (fa === 'Rattled') { r.d.spe = (r.d.spe || 0) + 1; r.notes.push(ABFR(fa) + ' : Vit +1'); }
+          if (fst.item === 'Adrenaline Orb') { r.d.spe = (r.d.spe || 0) + 1; r.notes.push('Adrenaline Orb : Vit +1'); }
+          put(foe, r.d, src + (r.notes.length ? ` (${r.notes.join(', ')})` : ''));
+        }
+      }
+      if (a === 'Download') {
+        let st2 = null; try { st2 = mkPokemon(Object.assign({}, fst, { boosts: {} })).rawStats; } catch (e) { }
+        if (st2) put(me, st2.def < st2.spd ? { atk: 1 } : { spa: 1 }, src);
+      }
+      if (a === 'Intrepid Sword') put(me, { atk: 1 }, src);
+      if (a === 'Dauntless Shield') put(me, { def: 1 }, src);
+    }
+    return res;
+  }
+  // Boosts effectifs = réglages manuels + talents d'entrée
+  function boostsAll() {
+    const aSt = aiState(S.active);
+    const fx = entryFx(S.player, aSt);
+    const on = S.entryOn !== false;
+    return { fx, on, player: on ? addB(S.player.boosts || {}, fx.player.b) : addB(S.player.boosts || {}, {}), ai: aSt ? (on ? addB(aSt.boosts || {}, fx.ai.b) : addB(aSt.boosts || {}, {})) : {} };
+  }
+  // Effet d'une attaque sur les stats (attaquant / cible), selon les talents
+  function moveFx(name, attSt, defSt) {
+    const fx = (window.RNB_MOVE_FX || {})[name]; if (!fx) return null;
+    const aa = attSt.ability, da = defSt.ability, notes = [];
+    let c = fx.c;
+    if (aa === 'Serene Grace' && c < 100) { c = Math.min(100, c * 2); notes.push(ABFR(aa) + ' : chance ×2'); }
+    let foe = fx.foe ? Object.assign({}, fx.foe) : null, self = fx.self ? Object.assign({}, fx.self) : null;
+    if (aa === 'Sheer Force') { foe = null; if (self && Object.values(self).some(v => v > 0)) self = null; notes.push(ABFR(aa) + ' : effet supprimé'); }
+    if (foe && da === 'Shield Dust') { foe = null; notes.push(ABFR(da) + ' : effet bloqué'); }
+    let foeD = {}, selfD = {};
+    if (foe) { const r = statChange(da, foe, true); foeD = r.d; notes.push(...r.notes); }
+    if (self) { const r = statChange(aa, self, false); selfD = r.d; notes.push(...r.notes); }
+    if (!fmtB(foeD) && !fmtB(selfD)) return notes.length ? { c, foeD, selfD, notes, none: true } : null;
+    return { c, foeD, selfD, notes };
   }
 
   /* ---------- modificateurs de stats (−6 … +6) ---------- */
@@ -201,27 +275,31 @@
     if (p === 'player') return S.player;
     S.ai[S.active] = S.ai[S.active] || {}; return S.ai[S.active];
   }
-  function boostPanel(p, st) {
+  function boostPanel(p, st, all) {
     const b = st.boosts || {};
+    const auto = all && all.on ? all.fx[p].b : {}, notes = all ? all.fx[p].notes : [];
     let stats = null; try { stats = mkPokemon(Object.assign({}, st, { boosts: {} })).rawStats; } catch (e) { }
     const any = BOOSTS.some(([k]) => b[k]);
     return `<div class="boostpanel" data-bp="${p}"><div class="bp-h"><b>Modificateurs de stats</b>${any ? `<button type="button" class="fxb" data-bstreset="${p}">Réinitialiser</button>` : ''}</div>
-      <div class="bp-grid">${BOOSTS.map(([k, l]) => { const v = b[k] || 0; const eff = stats ? Math.floor(stats[k] * stageMult(v)) : null;
+      <div class="bp-grid">${BOOSTS.map(([k, l]) => { const m = b[k] || 0, a = auto[k] || 0, v = clamp6(m + a); const eff = stats ? Math.floor(stats[k] * stageMult(v)) : null;
         return `<div class="bp-stat ${v > 0 ? 'up' : v < 0 ? 'down' : ''}"><span class="bp-l">${l}</span>
-          <button type="button" data-bst="${p}.${k}" data-d="-1" ${v <= -6 ? 'disabled' : ''}>−</button><span class="bp-v">${v > 0 ? '+' + v : v}</span><button type="button" data-bst="${p}.${k}" data-d="1" ${v >= 6 ? 'disabled' : ''}>+</button>
+          <button type="button" data-bst="${p}.${k}" data-d="-1" ${m <= -6 ? 'disabled' : ''}>−</button><span class="bp-v" ${a ? `title="dont ${a > 0 ? '+' : ''}${a} par talent"` : ''}>${v > 0 ? '+' + v : v}${a ? '*' : ''}</span><button type="button" data-bst="${p}.${k}" data-d="1" ${m >= 6 ? 'disabled' : ''}>+</button>
           <span class="bp-e small">${stats ? (v ? `${stats[k]} → <b>${eff}</b>` : stats[k]) : ''} <span class="muted">${v ? multTxt(v) : ''}</span></span></div>`; }).join('')}</div>
+      ${notes.length ? `<div class="bp-auto small"><label><input type="checkbox" data-k="entryOn" ${all.on ? 'checked' : ''}> Talents à l'entrée :</label> ${notes.map(n => `<span class="${all.on ? '' : 'muted'}" style="${all.on ? '' : 'text-decoration:line-through'}">${R.esc(n)}</span>`).join(' · ')} ${all.on && fmtB(auto) ? '<span class="muted">(* inclus)</span>' : ''}</div>` : ''}
       <div class="bp-pre">${PRESETS.map(([l, m, tip], i) => `<button type="button" class="fxb" data-bpre="${p}.${i}" title="${tip}">${l}</button>`).join('')}</div></div>`;
   }
   function refreshBoosts() {
+    let all = null; try { all = boostsAll(); } catch (e) { }
     for (const p of ['player', 'ai']) {
       const el = document.querySelector(`.boostpanel[data-bp="${p}"]`); if (!el) continue;
       const st = p === 'player' ? S.player : aiState(S.active); if (!st) continue;
-      el.outerHTML = boostPanel(p, st);
+      el.outerHTML = boostPanel(p, st, all);
     }
   }
   function onBoostClick(e) {
-    const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset]'); if (!b) return;
-    if (b.dataset.bstreset) { boostState(b.dataset.bstreset).boosts = {}; }
+    const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset],[data-fxa]'); if (!b) return;
+    if (b.dataset.fxa) { e.stopPropagation(); const d = JSON.parse(b.dataset.fxa); for (const p of ['player', 'ai']) if (d[p]) { const o = boostState(p); o.boosts = addB(o.boosts || {}, d[p]); } }
+    else if (b.dataset.bstreset) { boostState(b.dataset.bstreset).boosts = {}; }
     else if (b.dataset.bst) {
       const [p, k] = b.dataset.bst.split('.'); const o = boostState(p); o.boosts = Object.assign({}, o.boosts);
       o.boosts[k] = Math.max(-6, Math.min(6, (o.boosts[k] || 0) + +b.dataset.d));
@@ -389,7 +467,30 @@
   const pct = (d, hp) => Math.round(d / hp * 1000) / 10;
   function dmgArr(r) { const d = r.damage; if (typeof d === 'number') return [d]; if (Array.isArray(d[0])) return d[0].map((x, i) => d.reduce((s, h) => s + h[i], 0)); return d; }
 
-  function resBlock(results, defender, probs) {
+  // Ligne « effet de l'attaque » d'une tuile : changement de stats + dégâts du coup suivant
+  function fxLine(name, ctx, defender) {
+    const f = moveFx(name, ctx.att, ctx.def); if (!f) return '';
+    const foeSide = ctx.side === 'player' ? 'ai' : 'player';
+    const parts = [];
+    if (fmtB(f.foeD)) parts.push(`cible ${fmtB(f.foeD)}`);
+    if (fmtB(f.selfD)) parts.push(`lanceur ${fmtB(f.selfD)}`);
+    let next = '';
+    if (!f.none) {
+      try {
+        const att2 = mkPokemon(Object.assign({}, ctx.att, { boosts: addB(ctx.att.boosts || {}, f.selfD) }));
+        const def2 = mkPokemon(Object.assign({}, ctx.def, { boosts: addB(ctx.def.boosts || {}, f.foeD) }));
+        const r2 = calcAll(att2, def2, ctx.field, [name])[0]; const a2 = dmgArr(r2);
+        const lo = Math.min(...a2), hi = Math.max(...a2);
+        next = ` · coup suivant <b>${pct(lo, defender.maxHP())}–${pct(hi, defender.maxHP())}%</b>`;
+      } catch (e) { }
+    }
+    const apply = f.none ? '' : { [ctx.side]: f.selfD, [foeSide]: f.foeD };
+    const tip = (f.c < 100 ? `${f.c} % de chances. ` : '') + (f.notes.length ? f.notes.join(' · ') + '. ' : '');
+    return `<span class="mvfx" title="${R.esc(tip)}">${f.none ? `<span class="muted">${R.esc(f.notes.join(' · '))}</span>` : `${parts.join(' · ')} <span class="muted">(${f.c} %)</span>${next}`}
+      ${apply ? `<button type="button" class="fxb" data-fxa="${R.esc(JSON.stringify(apply))}" title="Ajouter cet effet aux modificateurs de stats">appliquer</button>` : ''}</span>`;
+  }
+
+  function resBlock(results, defender, probs, ctx) {
     let best = -1, bestV = -1;
     results.forEach((r, i) => { const v = Math.max(...dmgArr(r)); if (v > bestV) { bestV = v; best = i; } });
     return `<div class="mvgrid">` + results.map((r, i) => {
@@ -402,7 +503,7 @@
       const desc = (() => { try { return r.fullDesc(); } catch (e) { return name; } })();
       return `<div class="tile ${i === best && hi > 0 ? 'best' : ''} ${kill ? 'kill' : ''}" data-desc="${R.esc(desc)}" title="${R.esc(ko)}${hi > 0 ? ` · ${lo}–${hi} PV` : ''}">
         <span class="mv">${R.esc(name)}</span><span class="pct">${hi > 0 ? `${pct(lo, defender.maxHP())}–${pct(hi, defender.maxHP())}%` : '<span class="muted">—</span>'}</span>
-        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}</div>`;
+        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}${ctx && hi > 0 ? fxLine(name, ctx, defender) : ''}</div>`;
     }).join('') + `</div>`;
   }
 
@@ -413,8 +514,10 @@
     const t = R.TR[S.trainer];
     if (!t) { out.innerHTML = '<p class="muted">Choisis un dresseur.</p>'; return; }
     let player, ai;
-    try { player = mkPokemon(S.player); } catch (e) { out.innerHTML = `<div class="note">Ton Pokémon est invalide : ${R.esc(e.message)}</div>`; return; }
-    const aiSt = aiState(S.active);
+    const BA = boostsAll();
+    const pSt = Object.assign({}, S.player, { boosts: BA.player });
+    try { player = mkPokemon(pSt); } catch (e) { out.innerHTML = `<div class="note">Ton Pokémon est invalide : ${R.esc(e.message)}</div>`; return; }
+    const aiSt = Object.assign(aiState(S.active), { boosts: BA.ai });
     try { ai = mkPokemon(aiSt); } catch (e) { out.innerHTML = `<div class="note">Pokémon adverse invalide : ${R.esc(e.message)}</div>`; return; }
     const fP = mkField(S.field, true), fA = mkField(S.field, false);
     const pRes = calcAll(player, ai, fP, moveList(S.player));
@@ -469,8 +572,8 @@
     const vb = (mine, other) => { const fast = TR ? mine < other : mine > other, slow = TR ? mine > other : mine < other;
       return `<span class="vit ${fast ? 'fast' : slow ? 'slow' : 'tie'}" ${TR ? 'title="Distorsion : le plus lent agit en premier"' : ''}>Vit : ${mine}${TR ? ' · Distorsion' : ''}</span>`; };
     out.innerHTML = `<div class="calc top">
-        <div class="card mvcard"><div class="mvhead"><span><b>${R.esc(N(S.player.species))}</b> → <span class="muted">${R.esc(N(aiSt.species))}</span> <span class="small muted">${ai.originalCurHP}/${ai.maxHP()} PV</span></span>${vb(pSpe, aSpe)}</div>${resBlock(pRes, ai, null)}</div>
-        <div class="card mvcard"><div class="mvhead"><span><b>${R.esc(N(aiSt.species))}</b> → <span class="muted">${R.esc(N(S.player.species))}</span> <span class="small muted">${player.originalCurHP}/${player.maxHP()} PV</span></span>${vb(aSpe, pSpe)}</div>${resBlock(aRes, player, probs)}${probErr ? `<p class="small muted">Prédiction d'attaque indisponible (${R.esc(probErr)}).</p>` : ''}</div>
+        <div class="card mvcard"><div class="mvhead"><span><b>${R.esc(N(S.player.species))}</b> → <span class="muted">${R.esc(N(aiSt.species))}</span> <span class="small muted">${ai.originalCurHP}/${ai.maxHP()} PV</span></span>${vb(pSpe, aSpe)}</div>${resBlock(pRes, ai, null, { side: 'player', att: pSt, def: aiSt, field: fP })}</div>
+        <div class="card mvcard"><div class="mvhead"><span><b>${R.esc(N(aiSt.species))}</b> → <span class="muted">${R.esc(N(S.player.species))}</span> <span class="small muted">${player.originalCurHP}/${player.maxHP()} PV</span></span>${vb(aSpe, pSpe)}</div>${resBlock(aRes, player, probs, { side: 'ai', att: aiSt, def: pSt, field: fA })}${probErr ? `<p class="small muted">Prédiction d'attaque indisponible (${R.esc(probErr)}).</p>` : ''}</div>
       </div>
       <div class="desc" id="desc"></div>`;
     const sr = document.getElementById('switchres'); if (sr) sr.innerHTML = swHtml;
