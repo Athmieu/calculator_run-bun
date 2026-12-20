@@ -59,11 +59,15 @@
     const t = R.TR[S.trainer]; if (!t || !t.mons[i]) return null;
     const base = trainerSetToState(t.mons[i]);
     const ov = S.ai[i] || {};
-    return Object.assign(base, { hp: ov.hp ?? 100, status: ov.status || '', boosts: ov.boosts || {}, item: ov.item ?? base.item });
+    return Object.assign(base, { hp: ov.hp ?? 100, status: ov.status || '', boosts: ov.boosts || {}, item: ov.item ?? base.item, rampTurn: ov.rampTurn || 1, curled: !!ov.curled });
   }
 
   function mkPokemon(st) {
-    const opts = { level: +st.level || 1, nature: st.nature, ability: st.ability || undefined, item: st.item || undefined, ivs: st.ivs, evs: st.evs, boosts: st.boosts || {}, status: st.status || '', moves: st.moves };
+    // Objet / talent inconnus du moteur (Miel, Potion, faute de frappe…) : ignorés, sinon le calcul plante
+    // et les attaques adverses s'affichent en « — ». Ces objets n'ont aucun effet en combat.
+    const item = st.item && R.gen.items.get(C.toID(st.item)) ? st.item : undefined;
+    const ability = st.ability && R.gen.abilities.get(C.toID(st.ability)) ? st.ability : undefined;
+    const opts = { level: +st.level || 1, nature: st.nature, ability, item, ivs: st.ivs, evs: st.evs, boosts: st.boosts || {}, status: st.status || '', moves: st.moves };
     const p = new C.Pokemon(R.gen, st.species, opts);
     const max = p.maxHP();
     p.originalCurHP = Math.max(1, Math.min(max, Math.floor(max * (st.hp ?? 100) / 100)));
@@ -158,9 +162,28 @@
     return sw;
   }
   const moveList = st => { const m = (st.moves || []).filter(Boolean).slice(0, 4); while (m.length < 4) m.push('(No Move)'); return m; };
-  function calcAll(att, def, field, moves) {
+  /* Attaques dont la puissance monte à chaque utilisation consécutive (le moteur ne calcule que le 1er tour) */
+  const RAMP = {
+    'Rollout': { turns: 5, bp: (b, n, curl) => b * 2 ** (n - 1) * (curl ? 2 : 1) },
+    'Ice Ball': { turns: 5, bp: (b, n, curl) => b * 2 ** (n - 1) * (curl ? 2 : 1) },
+    'Fury Cutter': { turns: 3, bp: (b, n) => Math.min(160, b * 2 ** (n - 1)) },
+    'Echoed Voice': { turns: 5, bp: (b, n) => Math.min(200, b * n) },
+  };
+  // Puissance de l'attaque à son n-ième tour consécutif (null si l'attaque n'est pas concernée)
+  function rampBP(name, n, curl) {
+    const r = RAMP[name]; if (!r) return null;
+    let b = 0; try { b = new C.Move(R.gen, name).bp; } catch (e) { return null; }
+    return r.bp(b, ((n - 1) % r.turns) + 1, curl);
+  }
+  function calcOne(att, def, field, mv, bp) {
+    const opt = { ability: att.ability, item: att.item, species: att.name };
+    if (bp) opt.overrides = { basePower: bp };
+    return C.calculate(R.gen, att, def, new C.Move(R.gen, mv, opt), field);
+  }
+  // ramp : { turn, curl } = tour choisi pour Roulade / Taillade… (1 = premier tour)
+  function calcAll(att, def, field, moves, ramp) {
     return moves.map(mv => {
-      try { return C.calculate(R.gen, att, def, new C.Move(R.gen, mv, { ability: att.ability, item: att.item, species: att.name }), field); }
+      try { const bp = ramp && RAMP[mv] && ((ramp.turn || 1) > 1 || ramp.curl) ? rampBP(mv, ramp.turn || 1, ramp.curl) : null; return calcOne(att, def, field, mv, bp); }
       catch (e) { return C.calculate(R.gen, att, def, new C.Move(R.gen, '(No Move)'), field); }
     });
   }
@@ -297,7 +320,10 @@
     }
   }
   function onBoostClick(e) {
-    const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset],[data-fxa]'); if (!b) return;
+    const rc = e.target.closest('[data-rampcurl]');
+    if (rc) { if (e.target.tagName !== 'INPUT') return; const o = boostState(rc.dataset.rampcurl); o.curled = e.target.checked; save(); compute(); return; }
+    const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset],[data-fxa],[data-ramp]'); if (!b) return;
+    if (b.dataset.ramp) { const [p, n] = b.dataset.ramp.split('.'); boostState(p).rampTurn = +n; save(); compute(); return; }
     if (b.dataset.fxa) { e.stopPropagation(); const d = JSON.parse(b.dataset.fxa); for (const p of ['player', 'ai']) if (d[p]) { const o = boostState(p); o.boosts = addB(o.boosts || {}, d[p]); } }
     else if (b.dataset.bstreset) { boostState(b.dataset.bstreset).boosts = {}; }
     else if (b.dataset.bst) {
@@ -471,6 +497,29 @@
   const pct = (d, hp) => Math.round(d / hp * 1000) / 10;
   function dmgArr(r) { const d = r.damage; if (typeof d === 'number') return [d]; if (Array.isArray(d[0])) return d[0].map((x, i) => d.reduce((s, h) => s + h[i], 0)); return d; }
 
+  // Ligne « tour par tour » des attaques qui montent en puissance (Roulade, Taillade…)
+  function rampLine(name, ctx, defender) {
+    const R0 = RAMP[name]; if (!R0) return '';
+    const isRoll = name === 'Rollout' || name === 'Ice Ball';
+    const turn = Math.min(R0.turns, ctx.att.rampTurn || 1), curl = isRoll && !!ctx.att.curled;
+    let att, def; try { att = mkPokemon(ctx.att); def = mkPokemon(ctx.def); } catch (e) { return ''; }
+    const hp = def.originalCurHP, max = def.maxHP();
+    const rows = []; let sumLo = 0, sumHi = 0, koLo = 0, koHi = 0;
+    for (let n = turn; n <= R0.turns; n++) {
+      let a; try { a = dmgArr(calcOne(att, def, ctx.field, name, rampBP(name, n, curl))); } catch (e) { return ''; }
+      const lo = Math.min(...a), hi = Math.max(...a);
+      sumLo += lo; sumHi += hi; const k = n - turn + 1;
+      if (!koHi && sumHi >= hp) koHi = k; if (!koLo && sumLo >= hp) koLo = k;
+      rows.push(`T${n} ${pct(lo, max)}–${pct(hi, max)}%`);
+    }
+    const left = R0.turns - turn + 1;
+    const ko = koLo ? (koLo === koHi ? `K.O. en ${koLo} tour${koLo > 1 ? 's' : ''}` : `K.O. en ${koHi} à ${koLo} tours`) : koHi ? `K.O. possible en ${koHi} tour${koHi > 1 ? 's' : ''}` : `pas de K.O. en ${left} tour${left > 1 ? 's' : ''}`;
+    const tip = isRoll ? 'Puissance doublée à chaque tour (5 tours, l\'attaquant est bloqué dessus), encore ×2 après Boul\'Armure. Suppose que chaque coup touche.' : name === 'Fury Cutter' ? 'Puissance doublée à chaque utilisation consécutive, jusqu\'à 160.' : 'Puissance +40 à chaque tour où l\'attaque est utilisée, jusqu\'à 200.';
+    const btns = Array.from({ length: R0.turns }, (_, i) => `<button type="button" class="fxb ${i + 1 === turn ? 'on' : ''}" data-ramp="${ctx.side}.${i + 1}">${i + 1}</button>`).join('');
+    return `<span class="mvfx ramp" title="${R.esc(tip)}"><span>Tour</span>${btns}${isRoll ? `<label class="small"><input type="checkbox" data-rampcurl="${ctx.side}" ${curl ? 'checked' : ''}> Boul'Armure utilisée</label>` : ''}</span>
+      <span class="mvfx" title="${R.esc(tip)}">↗ ${rows.join(' · ')} · <b>${ko}</b></span>`;
+  }
+
   // Ligne « effet de l'attaque » d'une tuile : changement de stats + dégâts du coup suivant
   function fxLine(name, ctx, defender) {
     const f = moveFx(name, ctx.att, ctx.def); if (!f) return '';
@@ -507,7 +556,7 @@
       const desc = (() => { try { return r.fullDesc(); } catch (e) { return name; } })();
       return `<div class="tile ${i === best && hi > 0 ? 'best' : ''} ${kill ? 'kill' : ''}" data-desc="${R.esc(desc)}" title="${R.esc(ko)}${hi > 0 ? ` · ${lo}–${hi} PV` : ''}">
         <span class="mv">${R.esc(name)}</span><span class="pct">${hi > 0 ? `${pct(lo, defender.maxHP())}–${pct(hi, defender.maxHP())}%` : '<span class="muted">—</span>'}</span>
-        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}${ctx && hi > 0 ? fxLine(name, ctx, defender) : ''}</div>`;
+        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}${ctx && hi > 0 ? fxLine(name, ctx, defender) : ''}${ctx && hi > 0 ? rampLine(name, ctx, defender) : ''}</div>`;
     }).join('') + `</div>`;
   }
 
@@ -524,8 +573,9 @@
     const aiSt = Object.assign(aiState(S.active), { boosts: BA.ai });
     try { ai = mkPokemon(aiSt); } catch (e) { out.innerHTML = `<div class="note">Pokémon adverse invalide : ${R.esc(e.message)}</div>`; return; }
     const fP = mkField(S.field, true), fA = mkField(S.field, false);
-    const pRes = calcAll(player, ai, fP, moveList(S.player));
-    const aRes = calcAll(ai, player, fA, moveList(aiSt));
+    const rampOf = st => ({ turn: st.rampTurn || 1, curl: !!st.curled });
+    const pRes = calcAll(player, ai, fP, moveList(S.player), rampOf(S.player));
+    const aRes = calcAll(ai, player, fA, moveList(aiSt), rampOf(aiSt));
     const pSpe = pRes[0].attacker.stats.spe, aSpe = aRes[0].attacker.stats.spe;
     const TR = !!S.field.trickRoom; // Distorsion : le plus lent agit en premier
     const fastest = TR ? (pSpe < aSpe ? '0' : pSpe > aSpe ? '1' : 'tie') : (pSpe > aSpe ? '0' : pSpe < aSpe ? '1' : 'tie');
@@ -599,7 +649,7 @@
   const api = {
     state() { R = R || window.RNB; load(); return S; },
     mkPokemon: st => { R = R || window.RNB; return mkPokemon(st); },
-    mkField, aiState: i => { R = R || window.RNB; load(); return aiState(i); }, trainerSetToState, calcAll, moveList, applyTrickRoom, playerFromBox,
+    rampBP, mkField, aiState: i => { R = R || window.RNB; load(); return aiState(i); }, trainerSetToState, calcAll, moveList, applyTrickRoom, playerFromBox,
   };
   window.RNBCalcView = { render, api };
 })();

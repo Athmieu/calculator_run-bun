@@ -246,3 +246,5 @@ select.nz-st-alive{color:var(--good)}select.nz-st-dead{color:var(--bad)}select.n
 .tile .mvfx{grid-column:1/-1;font-size:11px;margin-top:3px;padding-top:3px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .tile .mvfx .fxb{font-size:10px;padding:0 6px;margin-left:auto}
 .bp-auto{margin-top:6px;color:var(--warn)}
+.tile .mvfx.ramp .fxb{margin-left:0;min-width:20px}
+.tile .mvfx.ramp label{margin-left:auto;display:flex;align-items:center;gap:3px}

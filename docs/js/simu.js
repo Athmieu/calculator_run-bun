@@ -160,9 +160,10 @@
   }
   const fieldFor = playerAtk => A.mkField(SIM.field, playerAtk);
   function dmgArr(r) { const d = r.damage; if (typeof d === 'number') return [d]; if (Array.isArray(d[0])) return d[0].map((x, i) => d.reduce((s, h) => s + h[i], 0)); return d; }
-  function hitFor(att, def, moveName, playerAtk, crit) {
+  function hitFor(att, def, moveName, playerAtk, crit, bp) {
     try {
-      const r = C.calculate(R.gen, att, def, new C.Move(R.gen, moveName, { ability: att.ability, item: att.item, species: att.name, isCrit: !!crit }), fieldFor(playerAtk));
+      const mo = { ability: att.ability, item: att.item, species: att.name, isCrit: !!crit }; if (bp) mo.overrides = { basePower: bp };
+      const r = C.calculate(R.gen, att, def, new C.Move(R.gen, moveName, mo), fieldFor(playerAtk));
       const arr = dmgArr(r).map(Number);
       return { r, arr, min: Math.min(...arr), max: Math.max(...arr), avg: arr[Math.floor(arr.length / 2)] };
     } catch (e) { return { r: null, arr: [0], min: 0, max: 0, avg: 0 }; }
@@ -173,8 +174,10 @@
   function predict() {
     const P = mon('p', SIM.pActive), Ai = mon('a', SIM.aActive);
     const pMoves = A.moveList(SIM.player[SIM.pActive].st), aMoves = A.moveList(SIM.ai[SIM.aActive].st);
-    const pRes = A.calcAll(P, Ai, fieldFor(true), pMoves);
-    const aRes = A.calcAll(Ai, P, fieldFor(false), aMoves);
+    // Roulade & co. : les dégâts affichés sont ceux du prochain tour de la série en cours
+    const rampOf = o => o.streak ? { turn: o.streak.n + 1, curl: !!o.curled } : (o.curled ? { turn: 1, curl: true } : null);
+    const pRes = A.calcAll(P, Ai, fieldFor(true), pMoves, rampOf(SIM.player[SIM.pActive]));
+    const aRes = A.calcAll(Ai, P, fieldFor(false), aMoves, rampOf(SIM.ai[SIM.aActive]));
     const pSpe = pRes[0].attacker.stats.spe, aSpe = aRes[0].attacker.stats.spe;
     const TR = !!SIM.field.trickRoom;
     const fastest = TR ? (pSpe < aSpe ? '0' : pSpe > aSpe ? '1' : 'tie') : (pSpe > aSpe ? '0' : pSpe < aSpe ? '1' : 'tie');
@@ -215,9 +218,11 @@
     const foe = side === 'p' ? SIM.ai[SIM.aActive] : SIM.player[SIM.pActive];
     const who = `${side === 'p' ? 'Ton' : 'L\'adversaire'} ${esc(N(me.st.species))}`;
     if (me.fainted) return;
-    if (me.status === 'slp' || me.status === 'frz') { SIM.log.push(`${who} est ${STATUS_FR[me.status]} et ne peut pas attaquer (suppose qu'il ne se réveille pas).`); return; }
+    if (me.status === 'slp' || me.status === 'frz') { SIM.log.push(`${who} est ${STATUS_FR[me.status]} et ne peut pas attaquer (suppose qu'il ne se réveille pas).`); me.streak = null; return; }
     const mi = moveInfo(moveName);
     if (!mi) return;
+    if (me.streak && me.streak.move !== moveName) me.streak = null;
+    if (moveName === 'Defense Curl') me.curled = true;
     if (side === 'a') { SIM.aLastMove = moveName; if (/^Choice /.test(SIM.ai[SIM.aActive].item || '')) SIM.aLocked = moveName; }
     if (PROTECT.includes(moveName)) {
       ctx[side + 'Protect'] = true; SIM.log.push(`${who} utilise <b>${esc(moveName)}</b> et se protège.`);
@@ -228,10 +233,14 @@
     const att = mon(side, side === 'p' ? SIM.pActive : SIM.aActive), def = mon(side === 'p' ? 'a' : 'p', side === 'p' ? SIM.aActive : SIM.pActive);
     let text = `${who} utilise <b>${esc(moveName)}</b>`;
     if (mi.category !== 'Status') {
-      const h = hitFor(att, def, moveName, side === 'p', side === 'p' ? SIM.pCrit : SIM.aCrit);
+      // Roulade / Ball'Glace / Taillade / Écho : puissance selon le nombre d'utilisations consécutives
+      const n = me.streak && me.streak.move === moveName ? me.streak.n + 1 : 1;
+      const bp = A.rampBP ? A.rampBP(moveName, n, me.curled) : null;
+      const h = hitFor(att, def, moveName, side === 'p', side === 'p' ? SIM.pCrit : SIM.aCrit, bp);
+      if (bp) { text += ` <span class="muted">(${n}e tour, puissance ${bp})</span>`; me.streak = { move: moveName, n }; }
       let d = roll(h);
       const foeSide = side === 'p' ? 'a' : 'p';
-      if (ctx[foeSide + 'Protect']) { SIM.log.push(text + ` mais ${esc(N(foe.st.species))} se protège.`); d = -1; }
+      if (ctx[foeSide + 'Protect']) { SIM.log.push(text + ` mais ${esc(N(foe.st.species))} se protège.`); d = -1; me.streak = null; }
       else {
         if (moveName === 'Final Gambit') d = me.hp;
         // Ceinture Force / Fermeté
@@ -338,11 +347,11 @@
     // 1) switchs (toujours avant les attaques)
     if (pc && pc.type === 'switch') {
       SIM.log.push(`Tu rappelles ${esc(N(SIM.player[SIM.pActive].st.species))} et envoies <b>${esc(N(SIM.player[pc.idx].st.species))}</b>.`);
-      SIM.player[SIM.pActive].boosts = {}; SIM.pActive = pc.idx; SIM.pFirst = true; entryDamage('p');
+      SIM.player[SIM.pActive].boosts = {}; SIM.player[SIM.pActive].streak = null; SIM.player[SIM.pActive].curled = false; SIM.pActive = pc.idx; SIM.pFirst = true; entryDamage('p');
     }
     if (ac && ac.type === 'switch') {
       SIM.log.push(`L'adversaire rappelle ${esc(N(SIM.ai[SIM.aActive].st.species))} et envoie <b>${esc(N(SIM.ai[ac.idx].st.species))}</b> (switch en plein combat).`);
-      SIM.ai[SIM.aActive].boosts = {}; SIM.aActive = ac.idx; SIM.aFirst = true; SIM.aLocked = ''; entryDamage('a');
+      SIM.ai[SIM.aActive].boosts = {}; SIM.ai[SIM.aActive].streak = null; SIM.ai[SIM.aActive].curled = false; SIM.aActive = ac.idx; SIM.aFirst = true; SIM.aLocked = ''; entryDamage('a');
     }
     // 2) attaques, par priorité puis vitesse
     const acts = [];
@@ -387,7 +396,7 @@
     const prev = SIM;
     const hist = prev.hist; hist.push(JSON.stringify(Object.assign({}, prev, { hist: [] }))); if (hist.length > 60) hist.shift();
     const ai = t.mons.map(m => { const st = A.trainerSetToState(m); const p = A.mkPokemon(Object.assign({}, st, { hp: 100, boosts: {} })); return { st, max: p.maxHP(), hp: p.maxHP(), status: '', boosts: {}, fainted: false, tox: 0, item: st.item }; });
-    const player = prev.player.map(o => Object.assign(clone(o), { boosts: {} }));
+    const player = prev.player.map(o => Object.assign(clone(o), { boosts: {}, streak: null, curled: false }));
     // entre deux combats : boosts, pièges, écrans, Distorsion et météo posée par attaque disparaissent
     const field = clone(prev.field0 || prev.field);
     for (const k in field) if (/^[pa][A-Z]/.test(k)) field[k] = typeof field[k] === 'number' ? 0 : false;
