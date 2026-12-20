@@ -273,6 +273,7 @@
     const who = `${side === 'p' ? 'Ton' : 'L\'adversaire'} ${esc(N(me.st.species))}`;
     if (me.fainted) return;
     ctx[side + 'Acted'] = true;
+    const firstAction = !!SIM[side + 'First']; SIM[side + 'First'] = false; // 1re action d'attaque depuis l'entrée sur le terrain
     if (me.status === 'slp' || me.status === 'frz') { SIM.log.push(`${who} est ${STATUS_FR[me.status]} et ne peut pas attaquer (suppose qu'il ne se réveille pas).`); me.streak = null; return; }
     if (ctx[side + 'Flinch']) { SIM.log.push(`${who} a peur et ne peut pas attaquer !`); me.streak = null; return; }
     if (me.status === 'par' && SIM[side + 'FullPara']) { SIM.log.push(`${who} est paralysé ! Il ne peut pas attaquer.`); me.streak = null; return; }
@@ -284,7 +285,7 @@
     const mi = moveInfo(moveName);
     if (!mi) return;
     // Bluff / Escarmouche : ne marche qu'au premier tour sur le terrain
-    if ((moveName === 'Fake Out' || moveName === 'First Impression') && !SIM[side + 'First']) { SIM.log.push(`${who} utilise <b>${esc(moveName)}</b> mais échoue (seulement au premier tour sur le terrain).`); if (side === 'a') SIM.aLastMove = moveName; return; }
+    if ((moveName === 'Fake Out' || moveName === 'First Impression') && !firstAction) { SIM.log.push(`${who} utilise <b>${esc(moveName)}</b> mais échoue (seulement à sa première attaque depuis son entrée sur le terrain).`); if (side === 'a') SIM.aLastMove = moveName; return; }
     if (me.streak && me.streak.move !== moveName) me.streak = null;
     if (moveName === 'Defense Curl') me.curled = true;
     if (side === 'a') { SIM.aLastMove = moveName; if (/^Choice /.test(SIM.ai[SIM.aActive].item || '')) SIM.aLocked = moveName; }
@@ -477,8 +478,7 @@
     }
     // 3) fin de tour
     endOfTurn();
-    SIM.turn++; SIM.pFirst = false; SIM.aFirst = false;
-    if (ac && ac.type === 'switch') SIM.aFirst = false;
+    SIM.turn++; // pFirst / aFirst restent vrais tant que le Pokémon entré n'a pas tenté d'attaque (un switch ne compte pas)
     // 4) remplacements
     const pAlive = SIM.player.some(m => !m.fainted);
     if (!pAlive) { SIM.over = 'lose'; SIM.log.push('<b style="color:var(--bad)">Toute ton équipe est K.O.</b>'); }
