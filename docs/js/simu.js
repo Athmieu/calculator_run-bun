@@ -136,8 +136,7 @@
     let team;
     if (party.length) team = party.map(m => A.playerFromBox(m));
     else team = [clone(S.player)];
-    let pActive = Math.max(0, team.findIndex(m => S.player.from && m.from === S.player.from));
-    if (!party.length) pActive = 0;
+    const pActive = 0; // toujours le n°1 de l'équipe choisie (ordre de « Composer mon équipe », sinon ordre de la sauvegarde)
     const mk = st => { st = clone(st); st.boosts = {}; const p = A.mkPokemon(Object.assign({}, st, { hp: 100 })); return { st, max: p.maxHP(), hp: Math.max(1, Math.floor(p.maxHP() * (st.hp ?? 100) / 100)), status: st.status || '', boosts: {}, fainted: false, tox: 0 }; };
     const ai = t.mons.map((m, i) => { const st = A.trainerSetToState(m); const o = mk(Object.assign(st, { hp: 100 })); o.item = st.item; return o; });
     const pl = team.map(st => { const o = mk(st); o.item = st.item; return o; });
