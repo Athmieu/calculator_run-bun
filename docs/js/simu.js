@@ -2,7 +2,7 @@
  * - Attaque de l'IA : probabilités du moteur (calc.generateMoveDist, document IA 1.07)
  * - Envoi après K.O. : barème officiel « Post-KO Switch-in AI » (RNBSwitch)
  * - Switch en plein combat : conditions du document IA (simplifiées, voir switchChance)
- * Simplifications assumées : précision 100 %, pas d'effets secondaires aléatoires (hors baisses garanties),
+ * Simplifications assumées : précision 100 %, effets secondaires aléatoires seulement si cochés pour le tour,
  * choix du jet (min / moyen / max), un seul combat simple (pas de doubles).
  */
 (function () {
@@ -45,6 +45,61 @@
   const STAT_FR = { atk: 'Atq', def: 'Déf', spa: 'Atq Spé', spd: 'Déf Spé', spe: 'Vit' };
   const STATUS_FR = { par: 'paralysé', brn: 'brûlé', psn: 'empoisonné', tox: 'gravement empoisonné', slp: 'endormi', frz: 'gelé' };
 
+
+  /* ---------- effets secondaires aléatoires (chances gen. 8, corrigées par « Move Changes » Run & Bun) ----------
+   * st = statut infligé, fl = peur, cf = confusion ; c = chance en %. Les baisses/hausses de stats aléatoires
+   * viennent de RNB_MOVE_FX (data/move_fx.js). */
+  const SEC = {
+    'Ember': { st: 'brn', c: 10 }, 'Flamethrower': { st: 'brn', c: 10 }, 'Fire Blast': { st: 'brn', c: 10 }, 'Fire Punch': { st: 'brn', c: 10 },
+    'Flame Wheel': { st: 'brn', c: 10 }, 'Heat Wave': { st: 'brn', c: 10 }, 'Lava Plume': { st: 'brn', c: 30 }, 'Scald': { st: 'brn', c: 30 },
+    'Blaze Kick': { st: 'brn', c: 10 }, 'Flare Blitz': { st: 'brn', c: 10 }, 'Sacred Fire': { st: 'brn', c: 50 }, 'Steam Eruption': { st: 'brn', c: 30 },
+    'Searing Shot': { st: 'brn', c: 30 }, 'Blue Flare': { st: 'brn', c: 20 }, 'Pyro Ball': { st: 'brn', c: 10 }, 'Scorching Sands': { st: 'brn', c: 30 },
+    'Ice Burn': { st: 'brn', c: 30 }, 'Inferno': { st: 'brn', c: 100 }, 'Fire Fang': { st: 'brn', c: 10, fl: 10 },
+    'Thunderbolt': { st: 'par', c: 10 }, 'Thunder': { st: 'par', c: 30 }, 'Thunder Punch': { st: 'par', c: 10 }, 'Spark': { st: 'par', c: 30 },
+    'Discharge': { st: 'par', c: 30 }, 'Body Slam': { st: 'par', c: 30 }, 'Force Palm': { st: 'par', c: 30 }, 'Bounce': { st: 'par', c: 30 },
+    'Dragon Breath': { st: 'par', c: 30 }, 'Lick': { st: 'par', c: 30 }, 'Thunder Shock': { st: 'par', c: 10 }, 'Volt Tackle': { st: 'par', c: 10 },
+    'Bolt Strike': { st: 'par', c: 20 }, 'Freeze Shock': { st: 'par', c: 30 }, 'Thunder Fang': { st: 'par', c: 10, fl: 10 },
+    'Ice Beam': { st: 'frz', c: 10 }, 'Blizzard': { st: 'frz', c: 10 }, 'Ice Punch': { st: 'frz', c: 10 }, 'Powder Snow': { st: 'frz', c: 10 },
+    'Freeze-Dry': { st: 'frz', c: 10 }, 'Ice Fang': { st: 'frz', c: 10, fl: 10 },
+    'Poison Sting': { st: 'psn', c: 30 }, 'Sludge': { st: 'psn', c: 30 }, 'Sludge Bomb': { st: 'psn', c: 30 }, 'Poison Jab': { st: 'psn', c: 30 },
+    'Gunk Shot': { st: 'psn', c: 30 }, 'Cross Poison': { st: 'psn', c: 10 }, 'Poison Tail': { st: 'psn', c: 10 }, 'Sludge Wave': { st: 'psn', c: 10 },
+    'Twineedle': { st: 'psn', c: 20 }, 'Shell Side Arm': { st: 'psn', c: 20 }, 'Poison Fang': { st: 'tox', c: 50 }, 'Relic Song': { st: 'slp', c: 10 },
+    'Bite': { fl: 30 }, 'Headbutt': { fl: 30 }, 'Stomp': { fl: 30 }, 'Rock Slide': { fl: 30 }, 'Air Slash': { fl: 30 }, 'Iron Head': { fl: 30 },
+    'Zen Headbutt': { fl: 20 }, 'Dark Pulse': { fl: 20 }, 'Waterfall': { fl: 20 }, 'Extrasensory': { fl: 10 }, 'Astonish': { fl: 30 },
+    'Needle Arm': { fl: 30 }, 'Hyper Fang': { fl: 10 }, 'Twister': { fl: 20 }, 'Dragon Rush': { fl: 20 }, 'Icicle Crash': { fl: 30 },
+    'Snore': { fl: 30 }, 'Heart Stamp': { fl: 30 }, 'Steamroller': { fl: 30 }, 'Zing Zap': { fl: 30 }, 'Sky Attack': { fl: 30 },
+    'Double Iron Bash': { fl: 30 }, 'Bone Club': { fl: 10 }, 'Rolling Kick': { fl: 30 }, 'Fake Out': { fl: 100 },
+    'Confusion': { cf: 10 }, 'Psybeam': { cf: 10 }, 'Dynamic Punch': { cf: 100 }, 'Water Pulse': { cf: 20 }, 'Signal Beam': { cf: 10 },
+    'Rock Climb': { cf: 20 }, 'Dizzy Punch': { cf: 20 }, 'Hurricane': { cf: 30 }, 'Strange Steam': { cf: 20 },
+  };
+  const CONFUSE_MOVE = { 'Confuse Ray': null, 'Supersonic': null, 'Sweet Kiss': null, 'Teeter Dance': null, 'Swagger': { atk: 2 }, 'Flatter': { spa: 1 } };
+  const STATUS_IMMUNE = { brn: ['Fire'], par: ['Electric'], frz: ['Ice'], psn: ['Poison', 'Steel'], tox: ['Poison', 'Steel'], slp: [] };
+  const ABIL_STATUS_IMMUNE = { brn: ['Water Veil', 'Water Bubble'], par: ['Limber'], frz: ['Magma Armor'], psn: ['Immunity'], tox: ['Immunity'], slp: ['Insomnia', 'Vital Spirit', 'Sweet Veil'] };
+  // Effet secondaire d'une attaque offensive pour ces deux Pokémon (null si aucun)
+  function secFor(moveName, attAb, defAb, defItem) {
+    const base = SEC[moveName] ? Object.assign({}, SEC[moveName]) : {};
+    const fx = (window.RNB_MOVE_FX || {})[moveName];
+    if (fx && fx.c < 100) { base.stat = fx; }
+    if (!base.st && !base.fl && !base.cf && !base.stat) return null;
+    if (attAb === 'Sheer Force') return { blocked: 'Sans Limite' };
+    if (defAb === 'Shield Dust' || defItem === 'Covert Cloak') return { blocked: defAb === 'Shield Dust' ? 'Écran Poudre' : 'Covert Cloak' };
+    const k = attAb === 'Serene Grace' ? 2 : 1;
+    const chance = x => Math.min(100, x * k);
+    const out = {};
+    if (base.st) out.st = { v: base.st, c: chance(base.c) };
+    if (base.fl) out.fl = { c: chance(base.fl) };
+    if (base.cf) out.cf = { c: chance(base.cf) };
+    if (base.stat) out.stat = { fx: base.stat, c: chance(base.stat.c) };
+    out.c = Math.max(...[out.st, out.fl, out.cf, out.stat].filter(Boolean).map(x => x.c));
+    return out;
+  }
+  const secLabel = s => [s.st && `${STATUS_FR[s.st.v]} ${s.st.c} %`, s.fl && `peur ${s.fl.c} %`, s.cf && `confusion ${s.cf.c} %`, s.stat && `stats ${s.stat.c} %`].filter(Boolean).join(', ');
+  function canStatus(o, p, st) {
+    if (o.status) return false;
+    if ((STATUS_IMMUNE[st] || []).some(t => p.types.includes(t))) return false;
+    if ((ABIL_STATUS_IMMUNE[st] || []).includes(p.ability)) return false;
+    return true;
+  }
 
   /* ---------- objets tenus : baies et objets consommables ---------- */
   const RESIST_BERRY = { 'Occa Berry': 'Fire', 'Passho Berry': 'Water', 'Wacan Berry': 'Electric', 'Rindo Berry': 'Grass', 'Yache Berry': 'Ice', 'Chople Berry': 'Fighting',
@@ -217,9 +272,19 @@
     const foe = side === 'p' ? SIM.ai[SIM.aActive] : SIM.player[SIM.pActive];
     const who = `${side === 'p' ? 'Ton' : 'L\'adversaire'} ${esc(N(me.st.species))}`;
     if (me.fainted) return;
+    ctx[side + 'Acted'] = true;
     if (me.status === 'slp' || me.status === 'frz') { SIM.log.push(`${who} est ${STATUS_FR[me.status]} et ne peut pas attaquer (suppose qu'il ne se réveille pas).`); me.streak = null; return; }
+    if (ctx[side + 'Flinch']) { SIM.log.push(`${who} a peur et ne peut pas attaquer !`); me.streak = null; return; }
+    if (me.status === 'par' && SIM[side + 'FullPara']) { SIM.log.push(`${who} est paralysé ! Il ne peut pas attaquer.`); me.streak = null; return; }
+    if (me.confused) {
+      SIM.log.push(`${who} est confus.`);
+      if (SIM[side + 'ConfHit']) { const p = mon(side, side === 'p' ? SIM.pActive : SIM.aActive); const d = confusionDamage(p); me.hp = Math.max(0, me.hp - d); me.streak = null;
+        SIM.log.push(`&nbsp;&nbsp;↳ il se blesse dans sa confusion : −${d} PV.`); if (!me.hp) { me.fainted = true; SIM.log.push(`&nbsp;&nbsp;↳ <b style="color:var(--bad)">${esc(N(me.st.species))} est K.O.</b>`); } else checkItems(me, foe); return; }
+    }
     const mi = moveInfo(moveName);
     if (!mi) return;
+    // Bluff / Escarmouche : ne marche qu'au premier tour sur le terrain
+    if ((moveName === 'Fake Out' || moveName === 'First Impression') && !SIM[side + 'First']) { SIM.log.push(`${who} utilise <b>${esc(moveName)}</b> mais échoue (seulement au premier tour sur le terrain).`); if (side === 'a') SIM.aLastMove = moveName; return; }
     if (me.streak && me.streak.move !== moveName) me.streak = null;
     if (moveName === 'Defense Curl') me.curled = true;
     if (side === 'a') { SIM.aLastMove = moveName; if (/^Choice /.test(SIM.ai[SIM.aActive].item || '')) SIM.aLocked = moveName; }
@@ -253,6 +318,7 @@
         if (foe.hp <= 0) { foe.hp = 0; foe.fainted = true; text += ` · <b style="color:var(--bad)">${esc(N(foe.st.species))} est K.O.</b>`; }
         SIM.log.push(text);
         if (d > 0 && h.r) onHit(me, foe, mi, h.r.move.type, d, def.types);
+        if (d > 0 && !foe.fainted) applySecondary(side, me, foe, moveName, att, def, ctx);
         if (d > 0) {
           if (mi.drain) { const g = Math.floor(d * mi.drain[0] / mi.drain[1]); me.hp = Math.min(me.max, me.hp + g); SIM.log.push(`&nbsp;&nbsp;↳ récupère ${g} PV.`); }
           if (mi.recoil && att.ability !== 'Rock Head' && att.ability !== 'Magic Guard') { const g = Math.max(1, Math.floor(d * mi.recoil[0] / mi.recoil[1])); me.hp = Math.max(0, me.hp - g); SIM.log.push(`&nbsp;&nbsp;↳ subit ${g} PV de contrecoup.`); }
@@ -270,6 +336,13 @@
       else if (moveName === 'Belly Drum') { if (me.hp > me.max / 2) { me.hp -= Math.floor(me.max / 2); me.boosts.atk = 6; text += ' : Atq au max, −50 % PV'; } else text += ' mais échoue'; }
       else if (HEAL_HALF.includes(moveName)) { const g = Math.min(me.max - me.hp, Math.floor(me.max / 2)); me.hp += g; text += ` : +${g} PV`; }
       else if (moveName === 'Rest') { me.hp = me.max; me.status = 'slp'; text += ' : PV max, s\'endort'; }
+      else if (moveName in CONFUSE_MOVE) {
+        if (ctx[(side === 'p' ? 'a' : 'p') + 'Protect']) text += ' mais la cible se protège';
+        else {
+          const up = CONFUSE_MOVE[moveName]; if (up) { for (const k in up) clampBoost(foe, k, up[k]); text += ` : ${esc(N(foe.st.species))} ${Object.entries(up).map(([k, v]) => `${STAT_FR[k]} +${v}`).join(', ')}`; }
+          if (foe.confused) text += ' (déjà confus)'; else if (def.ability === 'Own Tempo') text += ' mais Tempo Perso empêche la confusion'; else { foe.confused = true; text += `${up ? ' et' : ' :'} ${esc(N(foe.st.species))} devient confus`; }
+        }
+      }
       else if (STATUS_MOVE[moveName]) {
         if (ctx[(side === 'p' ? 'a' : 'p') + 'Protect']) text += ' mais la cible se protège';
         else if (foe.status) text += ' mais la cible a déjà un statut';
@@ -285,6 +358,33 @@
       checkItems(foe, me); checkItems(me, foe);
     }
     if (SELF_KO.includes(moveName) && !me.fainted) { me.hp = 0; me.fainted = true; SIM.log.push(`&nbsp;&nbsp;↳ <b style="color:var(--bad)">${esc(N(me.st.species))} est K.O.</b> (${esc(moveName)})`); }
+  }
+
+  // Dégâts de confusion : attaque de 40 de puissance, sans type, avec l'Atq et la Déf du Pokémon lui-même
+  function confusionDamage(p) {
+    const st = k => { const n = (p.boosts && p.boosts[k]) || 0; return Math.floor(p.rawStats[k] * (n >= 0 ? (2 + n) / 2 : 2 / (2 - n))); };
+    const base = Math.floor(Math.floor(Math.floor(2 * p.level / 5 + 2) * 40 * st('atk') / st('def')) / 50) + 2;
+    const f = SIM.roll === 'min' ? 0.85 : SIM.roll === 'max' ? 1 : 0.92;
+    return Math.max(1, Math.floor(base * f));
+  }
+  // Applique l'effet secondaire d'une attaque qui a touché (garanti, ou coché pour ce tour)
+  function applySecondary(side, me, foe, moveName, att, def, ctx) {
+    const s = secFor(moveName, att.ability, def.ability, foe.item); if (!s || s.blocked) return;
+    const forced = SIM[side + 'Sec'];
+    const on = x => x && (x.c >= 100 || forced);
+    const foeSide = side === 'p' ? 'a' : 'p', fn = esc(N(foe.st.species));
+    if (on(s.st) && canStatus(foe, def, s.st.v)) { foe.status = s.st.v; foe.tox = 0; sub(`${fn} est ${STATUS_FR[s.st.v]} (effet de ${esc(moveName)}).`); checkItems(foe, me); }
+    if (on(s.fl)) {
+      if (def.ability === 'Inner Focus') sub(`${fn} ne prend pas peur (Attention).`);
+      else if (!ctx[foeSide + 'Acted']) { ctx[foeSide + 'Flinch'] = true; sub(`${fn} prend peur !`); }
+      else if (s.fl.c < 100) sub(`<span class="muted">Peur sans effet : ${fn} a déjà agi ce tour.</span>`);
+    }
+    if (on(s.cf) && !foe.confused) { if (def.ability === 'Own Tempo') sub(`${fn} ne devient pas confus (Tempo Perso).`); else { foe.confused = true; sub(`${fn} devient confus !`); } }
+    if (on(s.stat)) {
+      const fx = s.stat.fx;
+      if (fx.foe) { for (const k in fx.foe) clampBoost(foe, k, fx.foe[k]); sub(`${fn} : ${Object.entries(fx.foe).map(([k, v]) => `${STAT_FR[k]} ${v}`).join(', ')}.`); checkItems(foe, me); }
+      if (fx.self) { for (const k in fx.self) clampBoost(me, k, fx.self[k]); sub(`${esc(N(me.st.species))} : ${Object.entries(fx.self).map(([k, v]) => `${STAT_FR[k]} ${v > 0 ? '+' : ''}${v}`).join(', ')}.`); }
+    }
   }
 
   function entryDamage(side) {
@@ -346,11 +446,11 @@
     // 1) switchs (toujours avant les attaques)
     if (pc && pc.type === 'switch') {
       SIM.log.push(`Tu rappelles ${esc(N(SIM.player[SIM.pActive].st.species))} et envoies <b>${esc(N(SIM.player[pc.idx].st.species))}</b>.`);
-      SIM.player[SIM.pActive].boosts = {}; SIM.player[SIM.pActive].streak = null; SIM.player[SIM.pActive].curled = false; SIM.pActive = pc.idx; SIM.pFirst = true; entryDamage('p');
+      SIM.player[SIM.pActive].boosts = {}; SIM.player[SIM.pActive].streak = null; SIM.player[SIM.pActive].curled = false; SIM.player[SIM.pActive].confused = false; SIM.pActive = pc.idx; SIM.pFirst = true; entryDamage('p');
     }
     if (ac && ac.type === 'switch') {
       SIM.log.push(`L'adversaire rappelle ${esc(N(SIM.ai[SIM.aActive].st.species))} et envoie <b>${esc(N(SIM.ai[ac.idx].st.species))}</b> (switch en plein combat).`);
-      SIM.ai[SIM.aActive].boosts = {}; SIM.ai[SIM.aActive].streak = null; SIM.ai[SIM.aActive].curled = false; SIM.aActive = ac.idx; SIM.aFirst = true; SIM.aLocked = ''; entryDamage('a');
+      SIM.ai[SIM.aActive].boosts = {}; SIM.ai[SIM.aActive].streak = null; SIM.ai[SIM.aActive].curled = false; SIM.ai[SIM.aActive].confused = false; SIM.aActive = ac.idx; SIM.aFirst = true; SIM.aLocked = ''; entryDamage('a');
     }
     // 2) attaques, par priorité puis vitesse
     const acts = [];
@@ -385,6 +485,7 @@
     if (SIM.ai[SIM.aActive].fainted) aiSendNext();
     if (!SIM.over && SIM.player[SIM.pActive].fainted) SIM.needSwitch = true;
     SIM.pChoice = null; SIM.aChoice = null;
+    for (const k of ['pSec', 'aSec', 'pFullPara', 'aFullPara', 'pConfHit', 'aConfHit']) SIM[k] = false;
     saveSim();
   }
 
@@ -395,7 +496,7 @@
     const prev = SIM;
     const hist = prev.hist; hist.push(JSON.stringify(Object.assign({}, prev, { hist: [] }))); if (hist.length > 60) hist.shift();
     const ai = t.mons.map(m => { const st = A.trainerSetToState(m); const p = A.mkPokemon(Object.assign({}, st, { hp: 100, boosts: {} })); return { st, max: p.maxHP(), hp: p.maxHP(), status: '', boosts: {}, fainted: false, tox: 0, item: st.item }; });
-    const player = prev.player.map(o => Object.assign(clone(o), { boosts: {}, streak: null, curled: false }));
+    const player = prev.player.map(o => Object.assign(clone(o), { boosts: {}, streak: null, curled: false, confused: false }));
     // entre deux combats : boosts, pièges, écrans, Distorsion et météo posée par attaque disparaissent
     const field = clone(prev.field0 || prev.field);
     for (const k in field) if (/^[pa][A-Z]/.test(k)) field[k] = typeof field[k] === 'number' ? 0 : false;
@@ -423,7 +524,7 @@
   const bar = o => { const p = Math.max(0, Math.round(o.hp / o.max * 100)); return `<div class="hpbar"><div style="width:${p}%;background:${p > 50 ? 'var(--good)' : p > 20 ? 'var(--warn)' : 'var(--bad)'}"></div></div>`; };
   const boostsTxt = o => Object.entries(o.boosts || {}).filter(([, v]) => v).map(([k, v]) => `${STAT_FR[k]} ${v > 0 ? '+' : ''}${v}`).join(' · ');
   function monCard(o, side, active) {
-    return `<div class="sim-mon ${active ? 'on' : ''}">${R.sprite(o.st.species)}<div style="flex:1"><div><b>${esc(N(o.st.species))}</b> <span class="muted small">niv. ${o.st.level}${o.item ? ' · @ ' + esc(o.item) : ''}</span></div>${bar(o)}<div class="small">${hpLine(o)}${o.status ? ` · <span style="color:var(--warn)">${STATUS_FR[o.status]}</span>` : ''}${boostsTxt(o) ? ` · <span style="color:var(--acc)">${boostsTxt(o)}</span>` : ''}</div></div></div>`;
+    return `<div class="sim-mon ${active ? 'on' : ''}">${R.sprite(o.st.species)}<div style="flex:1"><div><b>${esc(N(o.st.species))}</b> <span class="muted small">niv. ${o.st.level}${o.item ? ' · @ ' + esc(o.item) : ''}</span></div>${bar(o)}<div class="small">${hpLine(o)}${o.status ? ` · <span style="color:var(--warn)">${STATUS_FR[o.status]}</span>` : ''}${o.confused ? ' · <span style="color:var(--warn)">confus</span>' : ''}${boostsTxt(o) ? ` · <span style="color:var(--acc)">${boostsTxt(o)}</span>` : ''}</div></div></div>`;
   }
 
   function render(q) {
@@ -435,7 +536,7 @@
     if (!SIM) return '<h1>Préjouer un combat</h1><p>Choisis d\'abord un dresseur dans le <a href="#/calc">calculateur</a>.</p>';
     { const tk = ++renderToken; setTimeout(() => bind(tk)); }
     return `<h1>Préjouer un combat</h1>
-      <p class="small muted">Simulation tour par tour contre <b>${esc(R.TR[SIM.trainer].name)}</b>${SIM.chain && SIM.chain.length ? ` <span class="pill">combat ${SIM.chain.length + 1} enchaîné après ${SIM.chain.map(i => esc(R.TR[i] ? R.TR[i].name : '?')).join(', ')}</span>` : ''} avec ${R.Box.all().length ? 'ton équipe (modifiable ci-dessous, Équipe + PC)' : 'le Pokémon du calculateur'}. L'IA est prédite avec le document IA 1.07 et le barème officiel d'envoi. Précision supposée à 100 %, effets secondaires aléatoires ignorés.
+      <p class="small muted">Simulation tour par tour contre <b>${esc(R.TR[SIM.trainer].name)}</b>${SIM.chain && SIM.chain.length ? ` <span class="pill">combat ${SIM.chain.length + 1} enchaîné après ${SIM.chain.map(i => esc(R.TR[i] ? R.TR[i].name : '?')).join(', ')}</span>` : ''} avec ${R.Box.all().length ? 'ton équipe (modifiable ci-dessous, Équipe + PC)' : 'le Pokémon du calculateur'}. L'IA est prédite avec le document IA 1.07 et le barème officiel d'envoi. Précision supposée à 100 %. Effets secondaires garantis appliqués (Bluff, Éclate-Roc…) ; les effets aléatoires (brûlure, peur, confusion…) se déclenchent si tu coches la case du tour.
       <a href="#/simu?new=1">Recommencer</a> · <a href="#/calc">Retour au calculateur</a></p>
       ${SIM.boxDate !== R.Box.get().date ? '<div class="note">Tu as importé une nouvelle sauvegarde depuis le début de ce combat. <a href="#/simu?new=1">Recommence</a> pour utiliser tes Pokémon à jour.</div>' : ''}
       ${teamPicker()}
@@ -481,7 +582,8 @@
         <div class="card row" style="justify-content:space-between">
           <span>${first}. Jet de dégâts :
             ${['min', 'avg', 'max'].map(k => `<label><input type="radio" name="roll" value="${k}" ${SIM.roll === k ? 'checked' : ''}> ${({ min: 'minimum', avg: 'moyen', max: 'maximum' })[k]}</label>`).join(' ')}
-            · <label><input type="checkbox" data-crit="pCrit" ${SIM.pCrit ? 'checked' : ''}> ton coup critique</label> <label><input type="checkbox" data-crit="aCrit" ${SIM.aCrit ? 'checked' : ''}> critique adverse</label></span>
+            · <label><input type="checkbox" data-crit="pCrit" ${SIM.pCrit ? 'checked' : ''}> ton coup critique</label> <label><input type="checkbox" data-crit="aCrit" ${SIM.aCrit ? 'checked' : ''}> critique adverse</label>
+            ${randomToggles(pred)}</span>
           <span><button data-undo ${SIM.hist.length ? '' : 'disabled'}>↶ Annuler</button> <button class="primary" data-play ${SIM.pChoice ? '' : 'disabled'}>Jouer le tour ${SIM.turn} ▶</button></span>
         </div>`;
     }
@@ -493,6 +595,22 @@
       ${fieldLine()}
       ${action}
       <div class="card"><h3>Journal du combat</h3><div class="sim-log">${SIM.log.slice().reverse().map(l => `<div>${l}</div>`).join('')}</div></div>`;
+  }
+  // Cases « ce tour-ci » pour les événements aléatoires (effet secondaire, paralysie totale, confusion)
+  function randomToggles(pred) {
+    const out = [];
+    for (const [side, o, ch, who] of [['p', SIM.player[SIM.pActive], SIM.pChoice, 'ton'], ['a', SIM.ai[SIM.aActive], SIM.aChoice, 'adverse']]) {
+      if (ch && ch.type === 'move') {
+        const P = side === 'p' ? pred.P : pred.Ai, D = side === 'p' ? pred.Ai : pred.P;
+        const s = secFor(ch.move, P.ability, D.ability, (side === 'p' ? SIM.ai[SIM.aActive] : SIM.player[SIM.pActive]).item);
+        if (s && s.blocked) out.push(`<span class="muted">${esc(ch.move)} : effet bloqué (${esc(s.blocked)})</span>`);
+        else if (s && s.c < 100) out.push(`<label title="Coche si l'effet se déclenche ce tour"><input type="checkbox" data-crit="${side}Sec" ${SIM[side + 'Sec'] ? 'checked' : ''}> effet de ${esc(ch.move)} ${who === 'ton' ? '(toi)' : '(adverse)'} : ${secLabel(s)}</label>`);
+        else if (s) out.push(`<span class="muted">${esc(ch.move)} : ${secLabel(s)} (garanti)</span>`);
+      }
+      if (o.status === 'par') out.push(`<label><input type="checkbox" data-crit="${side}FullPara" ${SIM[side + 'FullPara'] ? 'checked' : ''}> paralysie totale ${who} (25 %)</label>`);
+      if (o.confused) out.push(`<label><input type="checkbox" data-crit="${side}ConfHit" ${SIM[side + 'ConfHit'] ? 'checked' : ''}> ${who === 'ton' ? 'ton Pokémon' : 'l\'adversaire'} se blesse (confusion, 33 %)</label> <button class="fxb" data-unconf="${side}" title="La confusion dure 2 à 5 tours">fin de la confusion</button>`);
+    }
+    return out.length ? `<div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px">${out.join('')}</div>` : '';
   }
   function teamPicker() {
     const all = R.Box.all(); if (!all.length) return '';
@@ -554,6 +672,7 @@
       else if (t.dataset.pnext !== undefined) { SIM.hist.push(JSON.stringify(Object.assign({}, SIM, { hist: [] }))); SIM.pActive = +t.dataset.pnext; SIM.pFirst = true; SIM.needSwitch = false; SIM.log.push(`Tu envoies <b>${esc(N(SIM.player[SIM.pActive].st.species))}</b>.`); entryDamage('p'); if (SIM.player[SIM.pActive].fainted) SIM.needSwitch = true; SIM.aChoice = null; }
       else if (t.dataset.amove) { SIM.aChoice = { type: 'move', move: t.dataset.amove }; }
       else if (t.dataset.aswitch !== undefined) { SIM.aChoice = { type: 'switch', idx: +t.dataset.aswitch }; }
+      else if (t.dataset.unconf) { (t.dataset.unconf === 'p' ? SIM.player[SIM.pActive] : SIM.ai[SIM.aActive]).confused = false; SIM.log.push(`${esc(N((t.dataset.unconf === 'p' ? SIM.player[SIM.pActive] : SIM.ai[SIM.aActive]).st.species))} n'est plus confus.`); }
       else if (t.dataset.play !== undefined) { if (SIM.pChoice) playTurn(); }
       else if (t.dataset.chain !== undefined) { const v = (document.getElementById('chainTr') || {}).value || ''; const i = R.TR.findIndex(x => x.name === v.trim()); if (i < 0 || !chainSim(i)) { R.toast && R.toast('Dresseur introuvable'); return; } saveSim(); R.route(); return; }
       else if (t.dataset.undo !== undefined) { const h = SIM.hist.pop(); if (h) { const keep = SIM.hist, tr0 = SIM.trainer; SIM = JSON.parse(h); SIM.hist = keep; SIM.pChoice = null; SIM.aChoice = null; if (SIM.trainer !== tr0) { saveSim(); R.route(); return; } } }
