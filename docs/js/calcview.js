@@ -59,7 +59,7 @@
     const t = R.TR[S.trainer]; if (!t || !t.mons[i]) return null;
     const base = trainerSetToState(t.mons[i]);
     const ov = S.ai[i] || {};
-    return Object.assign(base, { hp: ov.hp ?? 100, status: ov.status || '', boosts: ov.boosts || {}, item: ov.item ?? base.item, rampTurn: ov.rampTurn || 1, curled: !!ov.curled });
+    return Object.assign(base, { hp: ov.hp ?? 100, status: ov.status || '', boosts: ov.boosts || {}, item: ov.item ?? base.item, rampTurn: ov.rampTurn || 1, curled: !!ov.curled, koLast: !!ov.koLast });
   }
 
   function mkPokemon(st) {
@@ -183,7 +183,7 @@
   // ramp : { turn, curl } = tour choisi pour Roulade / Taillade… (1 = premier tour)
   function calcAll(att, def, field, moves, ramp) {
     return moves.map(mv => {
-      try { const bp = ramp && RAMP[mv] && ((ramp.turn || 1) > 1 || ramp.curl) ? rampBP(mv, ramp.turn || 1, ramp.curl) : null; return calcOne(att, def, field, mv, bp); }
+      try { let bp = ramp && RAMP[mv] && ((ramp.turn || 1) > 1 || ramp.curl) ? rampBP(mv, ramp.turn || 1, ramp.curl) : null; if (mv === 'Retaliate' && ramp && ramp.retal) bp = 140; return calcOne(att, def, field, mv, bp); }
       catch (e) { return C.calculate(R.gen, att, def, new C.Move(R.gen, '(No Move)'), field); }
     });
   }
@@ -321,6 +321,8 @@
   }
   function onBoostClick(e) {
     const rc = e.target.closest('[data-rampcurl]');
+    const rt = e.target.closest('[data-retal]');
+    if (rt) { if (e.target.tagName !== 'INPUT') return; boostState(rt.dataset.retal).koLast = e.target.checked; save(); compute(); return; }
     if (rc) { if (e.target.tagName !== 'INPUT') return; const o = boostState(rc.dataset.rampcurl); o.curled = e.target.checked; save(); compute(); return; }
     const b = e.target.closest('[data-bst],[data-bpre],[data-bstreset],[data-fxa],[data-ramp]'); if (!b) return;
     if (b.dataset.ramp) { const [p, n] = b.dataset.ramp.split('.'); boostState(p).rampTurn = +n; save(); compute(); return; }
@@ -520,6 +522,16 @@
       <span class="mvfx" title="${R.esc(tip)}">↗ ${rows.join(' · ')} · <b>${ko}</b></span>`;
   }
 
+  // Vengeance : puissance 70 → 140 si un allié a été mis K.O. au tour précédent
+  function retalLine(ctx, defender) {
+    const on = !!ctx.att.koLast;
+    let other = '';
+    try { const a = dmgArr(calcOne(mkPokemon(ctx.att), mkPokemon(ctx.def), ctx.field, 'Retaliate', on ? null : 140)); other = `${pct(Math.min(...a), defender.maxHP())}–${pct(Math.max(...a), defender.maxHP())}%`; } catch (e) { }
+    return `<span class="mvfx" title="Vengeance double de puissance (70 → 140) si un Pokémon de son équipe a été mis K.O. au tour précédent.">
+      <label><input type="checkbox" data-retal="${ctx.side}" ${on ? 'checked' : ''}> allié K.O. au tour précédent (×2)</label>
+      <span>${on ? `sans K.O. : ${other}` : `après un K.O. : <b>${other}</b>`}</span></span>`;
+  }
+
   // Ligne « effet de l'attaque » d'une tuile : changement de stats + dégâts du coup suivant
   function fxLine(name, ctx, defender) {
     const f = moveFx(name, ctx.att, ctx.def); if (!f) return '';
@@ -556,7 +568,7 @@
       const desc = (() => { try { return r.fullDesc(); } catch (e) { return name; } })();
       return `<div class="tile ${i === best && hi > 0 ? 'best' : ''} ${kill ? 'kill' : ''}" data-desc="${R.esc(desc)}" title="${R.esc(ko)}${hi > 0 ? ` · ${lo}–${hi} PV` : ''}">
         <span class="mv">${R.esc(name)}</span><span class="pct">${hi > 0 ? `${pct(lo, defender.maxHP())}–${pct(hi, defender.maxHP())}%` : '<span class="muted">—</span>'}</span>
-        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}${ctx && hi > 0 ? fxLine(name, ctx, defender) : ''}${ctx && hi > 0 ? rampLine(name, ctx, defender) : ''}</div>`;
+        <span class="ko">${hi > 0 ? R.esc(ko.replace(/guaranteed /, '').replace(/chance to /, '')) : 'statut'}</span>${probs ? `<span class="prob" title="Probabilité que l'IA choisisse cette attaque">IA ${(probs[i] * 100).toFixed(0)}%</span>` : '<span></span>'}${ctx && hi > 0 ? fxLine(name, ctx, defender) : ''}${ctx && hi > 0 ? rampLine(name, ctx, defender) : ''}${ctx && name === 'Retaliate' ? retalLine(ctx, defender) : ''}</div>`;
     }).join('') + `</div>`;
   }
 
@@ -573,7 +585,7 @@
     const aiSt = Object.assign(aiState(S.active), { boosts: BA.ai });
     try { ai = mkPokemon(aiSt); } catch (e) { out.innerHTML = `<div class="note">Pokémon adverse invalide : ${R.esc(e.message)}</div>`; return; }
     const fP = mkField(S.field, true), fA = mkField(S.field, false);
-    const rampOf = st => ({ turn: st.rampTurn || 1, curl: !!st.curled });
+    const rampOf = st => ({ turn: st.rampTurn || 1, curl: !!st.curled, retal: !!st.koLast });
     const pRes = calcAll(player, ai, fP, moveList(S.player), rampOf(S.player));
     const aRes = calcAll(ai, player, fA, moveList(aiSt), rampOf(aiSt));
     const pSpe = pRes[0].attacker.stats.spe, aSpe = aRes[0].attacker.stats.spe;

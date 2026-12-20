@@ -229,9 +229,9 @@
     const P = mon('p', SIM.pActive), Ai = mon('a', SIM.aActive);
     const pMoves = A.moveList(SIM.player[SIM.pActive].st), aMoves = A.moveList(SIM.ai[SIM.aActive].st);
     // Roulade & co. : les dégâts affichés sont ceux du prochain tour de la série en cours
-    const rampOf = o => o.streak ? { turn: o.streak.n + 1, curl: !!o.curled } : (o.curled ? { turn: 1, curl: true } : null);
-    const pRes = A.calcAll(P, Ai, fieldFor(true), pMoves, rampOf(SIM.player[SIM.pActive]));
-    const aRes = A.calcAll(Ai, P, fieldFor(false), aMoves, rampOf(SIM.ai[SIM.aActive]));
+    const rampOf = (o, side) => Object.assign(o.streak ? { turn: o.streak.n + 1, curl: !!o.curled } : { turn: 1, curl: !!o.curled }, { retal: SIM[side + 'FaintTurn'] === SIM.turn - 1 });
+    const pRes = A.calcAll(P, Ai, fieldFor(true), pMoves, rampOf(SIM.player[SIM.pActive], 'p'));
+    const aRes = A.calcAll(Ai, P, fieldFor(false), aMoves, rampOf(SIM.ai[SIM.aActive], 'a'));
     const pSpe = pRes[0].attacker.stats.spe, aSpe = aRes[0].attacker.stats.spe;
     const TR = !!SIM.field.trickRoom;
     const fastest = TR ? (pSpe < aSpe ? '0' : pSpe > aSpe ? '1' : 'tie') : (pSpe > aSpe ? '0' : pSpe < aSpe ? '1' : 'tie');
@@ -300,9 +300,12 @@
     if (mi.category !== 'Status') {
       // Roulade / Ball'Glace / Taillade / Écho : puissance selon le nombre d'utilisations consécutives
       const n = me.streak && me.streak.move === moveName ? me.streak.n + 1 : 1;
-      const bp = A.rampBP ? A.rampBP(moveName, n, me.curled) : null;
+      let bp = A.rampBP ? A.rampBP(moveName, n, me.curled) : null;
+      const retal = moveName === 'Retaliate' && SIM[side + 'FaintTurn'] === SIM.turn - 1;
+      if (retal) bp = 140;
       const h = hitFor(att, def, moveName, side === 'p', side === 'p' ? SIM.pCrit : SIM.aCrit, bp);
-      if (bp) { text += ` <span class="muted">(${n}e tour, puissance ${bp})</span>`; me.streak = { move: moveName, n }; }
+      if (retal) text += ' <span class="muted">(allié K.O. au tour précédent : puissance 140)</span>';
+      else if (bp) { text += ` <span class="muted">(${n}e tour, puissance ${bp})</span>`; me.streak = { move: moveName, n }; }
       let d = roll(h);
       const foeSide = side === 'p' ? 'a' : 'p';
       if (ctx[foeSide + 'Protect']) { SIM.log.push(text + ` mais ${esc(N(foe.st.species))} se protège.`); d = -1; me.streak = null; }
@@ -444,6 +447,8 @@
     const pc = SIM.pChoice, ac = SIM.aChoice;
     SIM.log.push(`<div class="sim-turn">— Tour ${SIM.turn} —</div>`);
     const ctx = {};
+    const koCount = () => [SIM.player.filter(m => m.fainted).length, SIM.ai.filter(m => m.fainted).length];
+    const ko0 = koCount();
     // 1) switchs (toujours avant les attaques)
     if (pc && pc.type === 'switch') {
       SIM.log.push(`Tu rappelles ${esc(N(SIM.player[SIM.pActive].st.species))} et envoies <b>${esc(N(SIM.player[pc.idx].st.species))}</b>.`);
@@ -478,6 +483,7 @@
     }
     // 3) fin de tour
     endOfTurn();
+    { const ko1 = koCount(); if (ko1[0] > ko0[0]) SIM.pFaintTurn = SIM.turn; if (ko1[1] > ko0[1]) SIM.aFaintTurn = SIM.turn; } // pour Vengeance
     SIM.turn++; // pFirst / aFirst restent vrais tant que le Pokémon entré n'a pas tenté d'attaque (un switch ne compte pas)
     // 4) remplacements
     const pAlive = SIM.player.some(m => !m.fainted);
