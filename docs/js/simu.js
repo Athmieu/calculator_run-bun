@@ -252,7 +252,7 @@
     let sw = null;
     if (remaining.length) {
       const cands = remaining.map(i => ({ idx: i, mon: mon('a', i) }));
-      try { sw = window.RNBSwitch.predict(R.gen, P, cands, fieldFor(false), fieldFor(true)); if (sw && TR) A.applyTrickRoom(sw); } catch (e) { sw = null; }
+      try { sw = window.RNBSwitch.predict(R.gen, P, cands, fieldFor(false), fieldFor(true), battleState(false)); if (sw && TR) A.applyTrickRoom(sw); } catch (e) { sw = null; }
     }
     const aMon = SIM.ai[SIM.aActive];
     const usable = aMoves.map((m, i) => ({ m, i })).filter(x => x.m !== '(No Move)' && probs[x.i] > 0);
@@ -425,6 +425,11 @@
     }
   }
 
+  // État du combat vu par l'IA pour le choix d'envoi (postKO : un Pokémon de l'IA vient de tomber)
+  function battleState(postKO) {
+    const nA = SIM.ai.filter(m => m.fainted).length, nP = SIM.player.filter(m => m.fainted).length;
+    return { ai: { retal: postKO || SIM.aFaintTurn === SIM.turn - 1, fainted: nA }, pl: { retal: SIM.pFaintTurn === SIM.turn - 1, fainted: nP } };
+  }
   function aiSendNext() {
     const remaining = SIM.ai.map((m, i) => i).filter(i => !SIM.ai[i].fainted);
     if (!remaining.length) { SIM.over = 'win'; SIM.log.push('<b style="color:var(--good)">Tu as gagné le combat !</b>'); return; }
@@ -432,7 +437,7 @@
     const cands = remaining.map(i => ({ idx: i, mon: mon('a', i) }));
     let pick = remaining[0], why = 'dernier Pokémon';
     if (cands.length > 1) {
-      try { const sw = window.RNBSwitch.predict(R.gen, P, cands, fieldFor(false), fieldFor(true)); if (sw && SIM.field.trickRoom) A.applyTrickRoom(sw); pick = sw.pickMax.idx; why = `score ${sw.pickMax.max.s > 0 ? '+' : ''}${sw.pickMax.max.s} : ${sw.pickMax.max.why}${sw.pickMax.idx !== sw.pickMin.idx ? ` (avec des jets bas : ${N(sw.pickMin.mon.name)})` : ''}`; } catch (e) {}
+      try { const sw = window.RNBSwitch.predict(R.gen, P, cands, fieldFor(false), fieldFor(true), battleState(true)); if (sw && SIM.field.trickRoom) A.applyTrickRoom(sw); pick = sw.pickMax.idx; why = `score ${sw.pickMax.max.s > 0 ? '+' : ''}${sw.pickMax.max.s} : ${sw.pickMax.max.why}${sw.pickMax.idx !== sw.pickMin.idx ? ` (avec des jets bas : ${N(sw.pickMin.mon.name)})` : ''}`; } catch (e) {}
     }
     SIM.aActive = pick; SIM.aFirst = true; SIM.aProtect = 0; SIM.aLastMove = ''; SIM.aLocked = '';
     SIM.ai[pick].boosts = {};

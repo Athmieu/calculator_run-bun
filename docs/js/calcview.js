@@ -602,7 +602,7 @@
     // Prédiction du prochain Pokémon
     const cands = remaining.map(i => ({ idx: i, mon: mkPokemon(Object.assign(aiState(i), { boosts: {}, status: (S.ai[i] || {}).status || '' })) }));
     let sw = null;
-    if (cands.length) { try { sw = window.RNBSwitch.predict(R.gen, player, cands, fA, fP); if (sw && TR) applyTrickRoom(sw); } catch (e) { console.error(e); } }
+    if (cands.length) { try { sw = window.RNBSwitch.predict(R.gen, player, cands, fA, fP, { ai: { retal: true, fainted: Object.keys(S.fainted).length + 1 }, pl: { retal: !!S.player.koLast, fainted: 0 } }); if (sw && TR) applyTrickRoom(sw); } catch (e) { console.error(e); } }
     // Dégâts d'entrée (Piège de Roc / Picots côté adverse) pour chaque Pokémon envoyé
     const hz = {}; if (sw) for (const o of sw.rows) hz[o.idx] = entryHazard(o.mon, 'a');
     const hzOn = !!(S.field.aSR || +S.field.aSpikes);
@@ -632,7 +632,7 @@
           <td class="small">${R.esc(o.max.why)}${o.certain ? '' : ` <span class="muted">/ jets bas : ${R.esc(o.min.why)}</span>`}</td>
           <td class="num">${sc(o.max.s)}${o.certain ? '' : ` <span class="muted">/</span> ${sc(o.min.s)}`}</td>${hzOn ? `<td class="num small hzc">${hzTxt(o)}</td>` : ''}</tr>`).join('')}</table>
         ${hzOn ? `<p class="small muted">Colonne Entrée : PV perdus en arrivant sur le terrain (Piège de Roc selon les types, Picots sauf type Vol / Lévitation / Ballon ; Grosses Bottes et Garde Magik annulent tout). Information seule : le barème officiel ne les prend pas en compte.</p>` : ''}
-        <p class="small muted">Barème officiel « Post-KO Switch-in AI » : +5 plus rapide et OHKO · +4 plus lent, OHKO et survit · +3 plus rapide et inflige plus de % qu'il n'en subit · +2 plus lent et inflige plus de % · +1 plus rapide · 0 sinon · −1 plus lent et OHKO. Ditto, Wynaut et Wobbuffet : +2. Rang = ordre d'envoi si ton Pokémon reste le même (l'IA recalcule à chaque K.O. contre ton Pokémon sur le terrain à ce moment-là). Colonne # = position dans l'équipe du dresseur. Les Pokémon marqués K.O. sont exclus. Les scores sont calculés contre ton Pokémon actuel (PV et boosts compris).</p></div>`;
+        <p class="small muted">Barème officiel « Post-KO Switch-in AI » : +5 plus rapide et OHKO · +4 plus lent, OHKO et survit · +3 plus rapide et inflige plus de % qu'il n'en subit · +2 plus lent et inflige plus de % · +1 plus rapide · 0 sinon · −1 plus lent et OHKO. Ditto, Wynaut et Wobbuffet : +2. Rang = ordre d'envoi si ton Pokémon reste le même (l'IA recalcule à chaque K.O. contre ton Pokémon sur le terrain à ce moment-là). Colonne # = position dans l'équipe du dresseur. Les Pokémon marqués K.O. sont exclus. Les scores sont calculés contre ton Pokémon actuel (PV et boosts compris), avec l'état du combat juste après le K.O. : Vengeance compte à 140 (un allié vient de tomber) et Dernier Hommage selon le nombre d'alliés K.O.</p></div>`;
     }
 
     const vb = (mine, other) => { const fast = TR ? mine < other : mine > other, slow = TR ? mine > other : mine < other;

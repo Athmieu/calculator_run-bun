@@ -11,6 +11,9 @@
  *   Cas spéciaux : Ditto +2 ; Wynaut / Wobbuffet +2 sauf s'ils sont plus lents et mis K.O. en un coup
  *   Égalité : premier Pokémon dans l'ordre de l'équipe.
  * Vitesse : l'IA considère une égalité de vitesse comme « plus rapide » (document IA 1.07).
+ * État du combat : le jeu calcule les scores juste après le K.O., avec le vrai état du combat.
+ *   Vengeance (Retaliate) y vaut donc 140 (un allié vient de tomber) et Dernier Hommage (Last Respects)
+ *   50 + 50 × alliés K.O. C'est pour ça que, p. ex., le Lockpin de Bastien entre juste après un K.O.
  *
  * Switch en plein combat (document IA 1.07, combats simples uniquement) :
  *  1) l'IA n'a que des attaques inefficaces (score <= -5 : Encore, PP, objet Choix…)
@@ -22,14 +25,22 @@
 (function () {
   const C = () => window.calc;
 
-  function bestDamage(gen, att, def, field, which) {
+  // Puissance dépendant de l'état du combat (st = { retal: allié K.O. au tour précédent / à l'instant, fainted: nb d'alliés K.O. })
+  function stateBP(mv, st) {
+    if (!st) return null;
+    if (mv === 'Retaliate' && st.retal) return 140;
+    if (mv === 'Last Respects' && st.fainted) return Math.min(5050, 50 + 50 * st.fainted);
+    return null;
+  }
+  function bestDamage(gen, att, def, field, which, st) {
     // which: 'min' | 'max'. Renvoie {pct, dmg, move}
     let best = { pct: 0, dmg: 0, move: '—' };
     for (const mv of att.moves) {
       if (!mv || mv === '(No Move)') continue;
       let r;
       try {
-        r = C().calculate(gen, att, def, new (C().Move)(gen, mv, { ability: att.ability, item: att.item, species: att.name }), field);
+        const opt = { ability: att.ability, item: att.item, species: att.name }; const bp = stateBP(mv, st); if (bp) opt.overrides = { basePower: bp };
+        r = C().calculate(gen, att, def, new (C().Move)(gen, mv, opt), field);
       } catch (e) { continue; }
       const d = r.damage;
       let arr = Array.isArray(d) ? (Array.isArray(d[0]) ? d[0].map((x, i) => d.reduce((s, h) => s + h[i], 0)) : d) : [d];
@@ -71,8 +82,10 @@
    * @param candidates [{mon: calc.Pokemon, idx: ordre dans l'équipe}]
    * @param fieldAI    Field du point de vue de l'IA (attaquant = IA)
    * @param fieldPl    Field du point de vue du joueur
+   * @param state      { ai: {retal, fainted}, pl: {retal, fainted} } : état du combat pour Vengeance / Dernier Hommage
    */
-  function predict(gen, player, candidates, fieldAI, fieldPl) {
+  function predict(gen, player, candidates, fieldAI, fieldPl, state) {
+    state = state || {};
     const out = [];
     for (const c of candidates) {
       const ai = c.mon;
@@ -81,8 +94,8 @@
       const aiFaster = aiSpe >= plSpe; // égalité = l'IA se voit plus rapide
       const scen = {};
       for (const w of ['max', 'min']) {
-        const aiHit = bestDamage(gen, ai, player, fieldAI, w);
-        const plHit = bestDamage(gen, player, ai, fieldPl, w);
+        const aiHit = bestDamage(gen, ai, player, fieldAI, w, state.ai);
+        const plHit = bestDamage(gen, player, ai, fieldPl, w, state.pl);
         const d = {
           name: ai.name, aiFaster,
           aiPct: aiHit.pct, playerPct: plHit.pct,
